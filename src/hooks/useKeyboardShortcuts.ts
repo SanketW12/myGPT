@@ -167,7 +167,7 @@ export const useKeyboardShortcuts = ({
 
       const key = e.key.toLowerCase();
 
-      // Mic shortcuts: K start, P stop
+      // Mic shortcuts: K start, P stop (strictly disabled while realtime mode is active)
       if (key === 'k') {
         if (!isRecordingRef.current && !isInitializingRef.current && !isRealtimeRef.current) {
           console.log('⌨️ [RENDERER] "K" pressed - Starting recording');
@@ -177,22 +177,28 @@ export const useKeyboardShortcuts = ({
       }
 
       if (key === 'p') {
-        if (isRecordingRef.current) {
+        if (isRecordingRef.current && !isRealtimeRef.current) {
           console.log('⌨️ [RENDERER] "P" pressed - Stopping recording');
           onStopRecordingRef.current();
         }
         return;
       }
 
-      // Realtime: Space toggles dedicated Realtime voice listening mode ON / OFF.
+      // Realtime: Space toggles dedicated Realtime system-audio listening mode ON / OFF.
       if (e.code === 'Space' || key === ' ') {
         e.preventDefault();
+        if (isRealtimeRef.current) {
+          if (onToggleRealtimeRef.current) {
+            onToggleRealtimeRef.current();
+          } else {
+            console.log('⌨️ [RENDERER] Space pressed - Stopping Realtime');
+            onStopRealtimeRef.current();
+          }
+          return;
+        }
         if (isInitializingRef.current || isRecordingRef.current) return;
         if (onToggleRealtimeRef.current) {
           onToggleRealtimeRef.current();
-        } else if (isRealtimeRef.current) {
-          console.log('⌨️ [RENDERER] Space pressed - Stopping Realtime');
-          onStopRealtimeRef.current();
         } else {
           console.log('⌨️ [RENDERER] Space pressed - Starting Realtime');
           onStartRealtimeRef.current();

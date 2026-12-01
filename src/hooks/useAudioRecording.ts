@@ -12,6 +12,7 @@ export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecording
   
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const isCancelledRef = useRef(false);
 
   const transcribeAudio = async (audioBlob: Blob) => {
     console.log('Transcribing audio...');
@@ -72,6 +73,7 @@ export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecording
     console.log('🎬 [useAudioRecording] startRecording called');
 
     if (isInitializing) return;
+    isCancelledRef.current = false;
     setIsInitializing(true);
 
     try {
@@ -102,14 +104,16 @@ export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecording
         }
       };
 
-      // 4. Start upload IMMEDIATELY on stop (no extra awaits)
+      // 4. Start upload IMMEDIATELY on stop (no extra awaits), unless cancelled
       mediaRecorder.onstop = () => {
         console.log('🛑 [useAudioRecording] Recording stopped, processing...');
+        const shouldTranscribe = !isCancelledRef.current;
         const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType });
-        
-        stream.getTracks().forEach(track => track.stop());
+        audioChunksRef.current = [];
 
-        if (audioBlob.size > 0) {
+        stream.getTracks().forEach((track) => track.stop());
+
+        if (shouldTranscribe && audioBlob.size > 0) {
           // fire-and-forget
           transcribeAudio(audioBlob);
         }
@@ -134,11 +138,22 @@ export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecording
     }
   }, []);
 
+  const cancelRecording = useCallback(() => {
+    isCancelledRef.current = true;
+    audioChunksRef.current = [];
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecordingSystem(false);
+    setIsInitializing(false);
+  }, []);
+
   return {
     isRecording: isRecordingSystem,
     isInitializing,
     isTranscribing,
     startRecording,
-    stopRecording
+    stopRecording,
+    cancelRecording
   };
 };

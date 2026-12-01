@@ -189,9 +189,9 @@ export const InputArea: React.FC<InputAreaProps> = ({
                     {/* Microphone Toggle (Shift) Button */}
                     <button
                         onClick={isRecording ? stopRecording : startRecording}
-                        disabled={isRealtime}
+                        disabled={isRealtime || isListening}
                         className={`undraggable p-2.5 sm:p-3 hover:opacity-80 rounded-lg transition-all cursor-default ${
-                            isRealtime
+                            isRealtime || isListening
                                 ? 'bg-gray-800 opacity-40 cursor-not-allowed'
                                 : isRecording
                                 ? 'bg-red-600 animate-pulse ring-2 ring-red-400'
@@ -199,8 +199,8 @@ export const InputArea: React.FC<InputAreaProps> = ({
                         }`}
                         style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
                         title={
-                            isRealtime
-                                ? "Microphone disabled (Realtime voice listening active)"
+                            isRealtime || isListening
+                                ? "Microphone disabled (Realtime system audio listening active)"
                                 : isRecording
                                 ? "Stop Listening & Submit (Shift)"
                                 : "Start Listening (Shift)"
@@ -211,7 +211,16 @@ export const InputArea: React.FC<InputAreaProps> = ({
 
                     {/* Realtime Speaker Listening (Space) Button */}
                     <button
-                        onClick={toggleRealtime ? toggleRealtime : (isRealtime ? stopRealtime : startRealtime)}
+                        onClick={(e) => {
+                            e.currentTarget.blur();
+                            if (toggleRealtime) {
+                                toggleRealtime();
+                            } else if (isRealtime) {
+                                stopRealtime();
+                            } else {
+                                startRealtime();
+                            }
+                        }}
                         className={`undraggable p-2.5 sm:p-3 hover:opacity-80 rounded-lg transition-colors cursor-default ${
                             isRealtime || isListening ? 'bg-green-500 animate-pulse ring-2 ring-green-300' : 'bg-gray-900'
                         }`}

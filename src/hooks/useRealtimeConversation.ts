@@ -16,6 +16,11 @@ const REALTIME_MODEL = 'gpt-realtime-2.1';
 // Audio processor buffer size (~85ms @ 24kHz)
 const PROCESSOR_BUFFER_SIZE = 2048;
 
+// Device classification regexes for strict system-output-only capture (never microphone)
+const LOOPBACK_DEVICE_REGEX = /blackhole|loopback|soundflower|stereo mix|vb-audio|cable output|virtual audio/i;
+const MICROPHONE_DEVICE_REGEX =
+  /\b(mic|microphone|built-in|macbook|airpods|headset|earbuds|webcam|iphone|hands-free)\b/i;
+
 const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
   const bytes = new Uint8Array(buffer);
   let binary = '';
@@ -39,8 +44,255 @@ const floatTo16BitPCM = (input: Float32Array) => {
 };
 
 /**
+ * Linear resampler so PCM sent to the Realtime API is always at SAMPLE_RATE (24kHz)
+ * even if the OS audio hardware forces 44.1kHz or 48kHz on the AudioContext.
+ */
+const resampleToTargetRate = (input: Float32Array, sourceRate: number, targetRate: number): Float32Array => {
+  if (sourceRate === targetRate || sourceRate <= 0) {
+    return input;
+  }
+  const ratio = sourceRate / targetRate;
+  const outputLength = Math.max(1, Math.round(input.length / ratio));
+  const output = new Float32Array(outputLength);
+  for (let i = 0; i < outputLength; i += 1) {
+    const srcPos = i * ratio;
+    const low = Math.floor(srcPos);
+    const high = Math.min(low + 1, input.length - 1);
+    const frac = srcPos - low;
+    output[i] = input[low] * (1 - frac) + input[high] * frac;
+  }
+  return output;
+};
+
+// Single-word filler tokens, interjections, and passive acknowledgements
+const SINGLE_FILLER_TOKENS = new Set([
+  'ok',
+  'okay',
+  'k',
+  'hmm',
+  'hmmm',
+  'hmmmm',
+  'hm',
+  'mhm',
+  'mm',
+  'uh',
+  'um',
+  'uhh',
+  'umm',
+  'ummm',
+  'ah',
+  'ahh',
+  'er',
+  'erm',
+  'yeah',
+  'yep',
+  'yup',
+  'yea',
+  'ya',
+  'right',
+  'alright',
+  'sure',
+  'oh',
+  'ooh',
+  'huh',
+  'whoa',
+  'wow',
+  'ha',
+  'haha',
+  'hehe',
+  'hello',
+  'hi',
+  'hey',
+  'bye',
+  'goodbye',
+  'thanks',
+  'thank',
+  'test',
+  'testing',
+  'yes',
+  'no',
+  'nope',
+  'nah',
+  'cool',
+  'nice',
+  'great',
+  'good',
+  'fine',
+  'true',
+  'exactly',
+  'indeed',
+  'correct',
+  'gotcha'
+]);
+
+// Multi-word standalone acknowledgements or conversational noise without a question
+const ISOLATED_FILLER_PHRASES = new Set([
+  'all right',
+  'uh huh',
+  'uh-huh',
+  'mm hmm',
+  'mm-hmm',
+  'uh oh',
+  'uh-oh',
+  'thank you',
+  'thanks a lot',
+  'got it',
+  'i see',
+  'makes sense',
+  'that makes sense',
+  'sounds good',
+  'fair enough',
+  'okay cool',
+  'okay great',
+  'okay sure',
+  'yeah sure',
+  'yeah yeah',
+  'okay okay',
+  'right right',
+  'one second',
+  'one moment',
+  'hold on',
+  'just a second',
+  'just a moment',
+  'let me see',
+  'you know',
+  'i mean'
+]);
+
+const TECHNICAL_QUERY_KEYWORDS = new Set([
+  'explain',
+  'clarify',
+  'elaborate',
+  'reconcile',
+  'docker',
+  'kubernetes',
+  'typescript',
+  'javascript',
+  'react',
+  'redux',
+  'nextjs',
+  'python',
+  'fastapi',
+  'django',
+  'flask',
+  'pydantic',
+  'asyncio',
+  'pytest',
+  'pytorch',
+  'llm',
+  'rag',
+  'genai',
+  'embeddings',
+  'langchain',
+  'langgraph',
+  'transformers',
+  'openai',
+  'architecture',
+  'hydrate',
+  'memoize',
+  'debounce',
+  'throttle',
+  'closures',
+  'promises',
+  'concurrency',
+  'goroutines'
+]);
+
+const INCOMPLETE_TRAILING_WORDS = new Set([
+  'and',
+  'or',
+  'but',
+  'so',
+  'because',
+  'since',
+  'although',
+  'though',
+  'while',
+  'whereas',
+  'if',
+  'unless',
+  'until',
+  'when',
+  'whenever',
+  'where',
+  'which',
+  'that',
+  'who',
+  'whom',
+  'whose',
+  'what',
+  'how',
+  'why',
+  'to',
+  'for',
+  'of',
+  'in',
+  'on',
+  'at',
+  'with',
+  'from',
+  'by',
+  'about',
+  'as',
+  'into',
+  'onto',
+  'upon',
+  'between',
+  'among',
+  'through',
+  'during',
+  'before',
+  'after',
+  'above',
+  'below',
+  'the',
+  'a',
+  'an',
+  'this',
+  'these',
+  'those',
+  'my',
+  'your',
+  'our',
+  'their',
+  'his',
+  'her',
+  'its',
+  'is',
+  'are',
+  'was',
+  'were',
+  'be',
+  'been',
+  'being',
+  'am',
+  'can',
+  'could',
+  'would',
+  'should',
+  'will',
+  'shall',
+  'may',
+  'might',
+  'must',
+  'do',
+  'does',
+  'did',
+  'have',
+  'has',
+  'had',
+  'like',
+  'such',
+  'versus',
+  'vs'
+]);
+
+const QUESTION_OR_COMMAND_STARTER_REGEX =
+  /^(how|what|why|when|where|which|who|whom|can you|could you|would you|will you|do you|did you|have you|are there|is there|explain|describe|compare|tell me|walk me through|give me|write|implement|design|optimize|debug|difference between)\b/i;
+
+/**
  * Evaluates whether a transcript represents clear, meaningful speech from the primary speaker,
- * or if it is merely background noise, acoustic artifacts, or isolated filler reactions (e.g., "OK", "Hmm", "Uh").
+ * or if it is merely background noise, acoustic artifacts, or isolated filler reactions (e.g., "OK", "Hmm", "Umm").
  */
 const isMeaningfulPrimarySpeech = (text: string): boolean => {
   if (!text) return false;
@@ -48,52 +300,8 @@ const isMeaningfulPrimarySpeech = (text: string): boolean => {
   if (clean.length < 2) return false;
 
   // Filter out transcription hallucination tags like [Music], [Laughter], [Applause], (Clears throat), etc.
-  if (/^(\[[^\]]+\]|\([^\)]+\)|\*+[^*]+\*+)$/i.test(clean)) {
+  if (/^(\[[^\]]+\]|\([^)]+\)|\*+[^*]+\*+)$/i.test(clean)) {
     return false;
-  }
-
-  // Normalize punctuation and lower-case
-  const normalized = clean.toLowerCase().replace(/^[^\w]+|[^\w]+$/g, '');
-
-  // Isolated filler words, interjections, or passive reactions
-  const ISOLATED_FILLERS = new Set([
-    'ok', 'okay', 'k',
-    'hmm', 'hmmm', 'hm',
-    'uh', 'um', 'uhh', 'umm',
-    'ah', 'ahh',
-    'yeah', 'yep', 'yup', 'yea',
-    'right', 'alright', 'all right',
-    'sure',
-    'oh', 'ooh',
-    'huh', 'whoa', 'wow',
-    'mhm', 'uh-huh', 'uh-oh',
-    'ha', 'haha', 'hehe',
-    'hello', 'hi', 'hey',
-    'bye', 'goodbye',
-    'thanks', 'thank you',
-    'test', 'testing',
-    'yes', 'no'
-  ]);
-
-  if (ISOLATED_FILLERS.has(normalized)) {
-    return false;
-  }
-
-  // Check word count: isolated 1-word non-technical responses are discarded
-  const words = clean.split(/\s+/).filter((w) => w.length > 0);
-  if (words.length === 1) {
-    const singleWord = normalized;
-    // Allow single words only if they are substantive technical keywords or explicit query commands
-    const TECHNICAL_QUERY_KEYWORDS = new Set([
-      'explain', 'clarify', 'elaborate', 'continue', 'reconcile',
-      'docker', 'kubernetes', 'typescript', 'javascript', 'react', 'redux', 'nextjs',
-      'python', 'fastapi', 'django', 'flask', 'pydantic', 'asyncio', 'pytest', 'pytorch',
-      'llm', 'rag', 'genai', 'embeddings', 'langchain', 'langgraph', 'transformers', 'openai',
-      'architecture', 'hydrate', 'memoize', 'debounce', 'throttle'
-    ]);
-    if (!TECHNICAL_QUERY_KEYWORDS.has(singleWord)) {
-      return false;
-    }
   }
 
   // Must contain alphabetic speech content
@@ -101,28 +309,87 @@ const isMeaningfulPrimarySpeech = (text: string): boolean => {
     return false;
   }
 
+  const normalized = clean
+    .toLowerCase()
+    .replace(/^[^\w]+|[^\w]+$/g, '')
+    .replace(/\s+/g, ' ');
+
+  if (!normalized || SINGLE_FILLER_TOKENS.has(normalized) || ISOLATED_FILLER_PHRASES.has(normalized)) {
+    return false;
+  }
+
+  // Tokenize words; discard if every token in the utterance is a filler/acknowledgement (e.g., "Okay, um, yeah")
+  const words = clean.split(/\s+/).filter((w) => w.length > 0);
+  const cleanedTokens = words.map((w) => w.toLowerCase().replace(/^[^\w-]+|[^\w-]+$/g, '')).filter(Boolean);
+  if (cleanedTokens.length === 0) {
+    return false;
+  }
+  if (cleanedTokens.every((token) => SINGLE_FILLER_TOKENS.has(token))) {
+    return false;
+  }
+
+  // Single non-filler word is only accepted if it is a clear technical keyword or query command
+  if (cleanedTokens.length === 1) {
+    return TECHNICAL_QUERY_KEYWORDS.has(cleanedTokens[0]);
+  }
+
   return true;
 };
 
-// Build instructions for live voice listening focusing on the primary speaker
+/**
+ * Determines how long (in ms) to wait after server VAD silence + transcription completion
+ * before concluding the interviewer has finished their complete question.
+ */
+const evaluateQuestionCompletionWaitMs = (text: string): number => {
+  const clean = text.trim();
+  if (!clean) return 1000;
+
+  // Trailing comma, semicolon, colon, dash, or ellipsis strongly indicates continuation
+  if (/[,;:\-—]$|\.\.\.$/.test(clean)) {
+    return 1400;
+  }
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  const lastWord = (words[words.length - 1] || '').toLowerCase().replace(/^[^\w]+|[^\w]+$/g, '');
+
+  // If sentence ends on a dangling conjunction/preposition/auxiliary/article, wait patiently for continuation
+  if (INCOMPLETE_TRAILING_WORDS.has(lastWord)) {
+    return 1400;
+  }
+
+  // Very short fragments without question mark may still be mid-thought
+  if (words.length <= 3 && !clean.endsWith('?')) {
+    return 1100;
+  }
+
+  // Clear complete question: server VAD already observed 850ms silence + transcription latency (~200ms)
+  if (clean.endsWith('?') || (QUESTION_OR_COMMAND_STARTER_REGEX.test(clean) && words.length >= 5)) {
+    return 150;
+  }
+
+  // Complete declarative prompt or multi-sentence statement: brief grace period for follow-up question
+  return 450;
+};
+
+// Build instructions for live voice listening focusing exclusively on the interviewer's system audio
 const buildRealtimeInstructions = (instructions: string) => {
   return `${instructions.trim()}
 
-### 🎯 PRIMARY SPEAKER AUDIO FILTERING & INTERACTION RULES:
-- Focus EXCLUSIVELY on the primary speaker's clear and meaningful human speech.
+### PRIMARY SPEAKER AUDIO FILTERING & INTERACTION RULES:
+- You are receiving system output audio exclusively (the interviewer's voice).
+- Focus EXCLUSIVELY on the interviewer's clear and meaningful human speech.
 - STRICTLY IGNORE background noise, environmental sounds, side conversations, room murmurs, and secondary speakers.
-- STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okay", "Hmm", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Haha", "Cough", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
-- Only respond when the primary speaker has expressed a clear, meaningful question, prompt, or technical statement.
-- If the incoming audio is just background noise, chatter, or isolated filler words without substantive context, DO NOT generate a response.
+- STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okay", "Hmm", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
+- Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
 - Follow the mandatory response structure: lead with the Direct Answer, followed by a concrete Real-World Example from 5 years of production experience.`;
 };
 
 /**
  * Configure Realtime session:
- * - Server VAD with strict threshold (0.65) and far_field noise reduction to eliminate background chatter and noise.
- * - silence_duration_ms: 600ms waits for natural thought pauses.
- * - create_response: false -> Prevents premature server responses; client endpointing validates meaningful speech before response.create.
+ * - near_field noise reduction preserves clean digital system loopback vocal audio without attenuating softer voices.
+ * - Server VAD with balanced threshold (0.5) and 850ms silence duration avoids splitting natural mid-question pauses.
+ * - create_response: false -> Client-side question completion engine triggers response.create only after the complete question finishes.
  * - interrupt_response: false -> Prevents premature interruption.
  */
 const buildGaSessionUpdate = (instructions: string) => ({
@@ -139,16 +406,17 @@ const buildGaSessionUpdate = (instructions: string) => ({
           rate: SAMPLE_RATE
         },
         noise_reduction: {
-          type: 'far_field'
+          type: 'near_field'
         },
         transcription: {
-          model: 'gpt-4o-mini-transcribe'
+          model: 'gpt-4o-mini-transcribe',
+          language: 'en'
         },
         turn_detection: {
           type: 'server_vad',
-          threshold: 0.65,
-          prefix_padding_ms: 300,
-          silence_duration_ms: 600,
+          threshold: 0.5,
+          prefix_padding_ms: 350,
+          silence_duration_ms: 850,
           create_response: false,
           interrupt_response: false
         }
@@ -158,47 +426,74 @@ const buildGaSessionUpdate = (instructions: string) => ({
 });
 
 /**
- * Capture primary speaker voice stream with maximum noise filtering and voice isolation.
- * Directly activates primary microphone with native hardware echo cancellation,
- * noise suppression, and auto gain control (zero screen-share picker popups).
+ * Capture system/speaker output audio ONLY via OS loopback.
+ * Strictly disables microphone input and NEVER falls back to any microphone device.
  */
-const capturePrimaryAudioStream = async (): Promise<MediaStream> => {
-  // 1. Check for dedicated virtual loopback audio devices (e.g., BlackHole, Teams, Soundflower, Loopback)
+const captureSystemOutputAudioStream = async (): Promise<MediaStream> => {
+  // 1. Primary: Native system audio loopback via getDisplayMedia (handled by Electron setDisplayMediaRequestHandler).
+  // IMPORTANT: On Electron 30 / macOS, `audio: true` MUST be passed without echoCancellation/channelCount
+  // constraint overrides or applyConstraints(), otherwise Chromium's loopback audio callback stalls at 0 frames.
+  if (navigator.mediaDevices?.getDisplayMedia) {
+    let displayStream: MediaStream | null = null;
+    try {
+      console.log('🔊 [Realtime] Requesting system output audio loopback via getDisplayMedia...');
+      displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: true
+      });
+
+      // Immediately stop and discard video tracks so no screen video is captured or processed
+      displayStream.getVideoTracks().forEach((track) => {
+        track.stop();
+      });
+
+      const audioTracks = displayStream
+        .getAudioTracks()
+        .filter((track) => track.readyState === 'live' && !MICROPHONE_DEVICE_REGEX.test(track.label || ''));
+
+      if (audioTracks.length > 0) {
+        const primaryTrack = audioTracks[0];
+        console.log('🔊 [Realtime] System output loopback active:', primaryTrack.label || 'System Audio Loopback');
+        return new MediaStream([primaryTrack]);
+      }
+
+      // Clean up any unusable tracks if display media yielded no valid loopback audio track
+      displayStream.getAudioTracks().forEach((track) => track.stop());
+      console.warn('⚠️ [Realtime] getDisplayMedia returned no valid system loopback audio track');
+    } catch (err) {
+      displayStream?.getTracks().forEach((track) => track.stop());
+      console.warn('⚠️ [Realtime] getDisplayMedia loopback capture failed:', err);
+    }
+  }
+
+  // 2. Fallback: Dedicated virtual system audio loopback device ONLY (never microphone)
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const audioInputs = devices.filter((d) => d.kind === 'audioinput');
-    const loopbackDevice = audioInputs.find((d) =>
-      /loopback|blackhole|soundflower|stereo mix|virtual|cable|teams/i.test(d.label)
+    const loopbackDevice = audioInputs.find(
+      (d) => LOOPBACK_DEVICE_REGEX.test(d.label) && !MICROPHONE_DEVICE_REGEX.test(d.label)
     );
 
     if (loopbackDevice) {
-      console.log(`🔊 [Realtime] Found loopback audio device: ${loopbackDevice.label}`);
+      console.log(`🔊 [Realtime] Using virtual system loopback device: ${loopbackDevice.label}`);
       return await navigator.mediaDevices.getUserMedia({
         audio: {
           deviceId: { exact: loopbackDevice.deviceId },
           channelCount: 1,
           sampleRate: SAMPLE_RATE,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
         }
       });
     }
   } catch (err) {
-    console.warn('⚠️ [Realtime] Loopback device check failed:', err);
+    console.warn('⚠️ [Realtime] Virtual loopback device enumeration failed:', err);
   }
 
-  // 2. Directly capture primary microphone with full voice isolation (instant single-click activation)
-  console.log('🎤 [Realtime] Directly activating primary microphone with voice isolation');
-  return await navigator.mediaDevices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      sampleRate: SAMPLE_RATE,
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true
-    }
-  });
+  throw new Error(
+    'System output audio loopback unavailable. Grant Screen & System Audio permission or install a virtual loopback driver (e.g., BlackHole).'
+  );
 };
 
 export const useRealtimeConversation = ({
@@ -227,12 +522,17 @@ export const useRealtimeConversation = ({
   const voicePresenceRef = useRef<BiquadFilterNode | null>(null);
   const compressorRef = useRef<DynamicsCompressorNode | null>(null);
 
-  // Audio endpointing & sentence accumulation state
+  // Synchronized audio endpointing & sentence accumulation state
   const accumulatedUtteranceRef = useRef<string>('');
+  const processedItemIdsRef = useRef<Set<string>>(new Set());
+  const pendingTranscriptionIdsRef = useRef<Set<string>>(new Set());
+  const itemDeltasRef = useRef<Map<string, string>>(new Map());
+  const userUiFlushedForTurnRef = useRef<boolean>(false);
   const hasUnprocessedSpeechRef = useRef<boolean>(false);
   const isGeneratingResponseRef = useRef<boolean>(false);
   const speechActiveRef = useRef<boolean>(false);
-  const endpointTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const loadingIndicatorActiveRef = useRef<boolean>(false);
+  const endpointTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const wantActiveRef = useRef(false);
   const intentionalCloseRef = useRef(false);
@@ -260,9 +560,9 @@ export const useRealtimeConversation = ({
     if (ctx && ctx.state === 'suspended') {
       try {
         await ctx.resume();
-        console.log('🔊 AudioContext resumed');
+        console.log('🔊 System AudioContext resumed');
       } catch (err) {
-        console.error('❌ Failed to resume AudioContext:', err);
+        console.error('❌ Failed to resume system AudioContext:', err);
       }
     }
   }, []);
@@ -305,6 +605,7 @@ export const useRealtimeConversation = ({
     }
 
     streamRef.current?.getTracks().forEach((track) => {
+      track.onended = null;
       track.stop();
     });
 
@@ -334,10 +635,21 @@ export const useRealtimeConversation = ({
       clearTimeout(endpointTimerRef.current);
       endpointTimerRef.current = null;
     }
+
+    const hadPendingAssistantTurn = isGeneratingResponseRef.current || loadingIndicatorActiveRef.current;
     accumulatedUtteranceRef.current = '';
+    processedItemIdsRef.current.clear();
+    pendingTranscriptionIdsRef.current.clear();
+    itemDeltasRef.current.clear();
+    userUiFlushedForTurnRef.current = false;
     hasUnprocessedSpeechRef.current = false;
     isGeneratingResponseRef.current = false;
     speechActiveRef.current = false;
+    loadingIndicatorActiveRef.current = false;
+
+    if (hadPendingAssistantTurn) {
+      onAssistantTurnEndRef.current?.();
+    }
 
     teardownMedia();
 
@@ -361,40 +673,44 @@ export const useRealtimeConversation = ({
   }, [teardownMedia]);
 
   /**
-   * Trigger response generation for the verified, meaningful primary speech.
-   * Dispatches input_audio_buffer.commit and response.create once speech has concluded.
+   * Trigger response generation for the verified, complete primary speaker question.
+   * Synchronizes final user transcript to UI and dispatches response.create once speech has concluded.
    */
   const triggerResponseGeneration = useCallback(() => {
     const ws = wsRef.current;
     if (!wantActiveRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
     if (!hasUnprocessedSpeechRef.current) return;
     if (isGeneratingResponseRef.current) return;
+    if (speechActiveRef.current || pendingTranscriptionIdsRef.current.size > 0) return;
 
     const sentenceToProcess = accumulatedUtteranceRef.current.trim();
 
-    // Verify speech is meaningful and not isolated filler / background noise
     if (!isMeaningfulPrimarySpeech(sentenceToProcess)) {
       console.log('🔇 [Realtime Filter] Ignored non-meaningful speech / isolated filler:', sentenceToProcess);
       accumulatedUtteranceRef.current = '';
+      processedItemIdsRef.current.clear();
+      itemDeltasRef.current.clear();
+      userUiFlushedForTurnRef.current = false;
       hasUnprocessedSpeechRef.current = false;
       setStatusText('Listening for primary speaker voice…');
       return;
     }
 
-    console.log('🚀 [Realtime Endpointing] Meaningful speech captured, triggering response:', sentenceToProcess);
+    console.log('🚀 [Realtime Endpointing] Complete question captured, triggering response:', sentenceToProcess);
+
+    // Ensure the complete question text is synchronized to the chat UI before response begins
+    onUserTranscriptRef.current(sentenceToProcess);
 
     isGeneratingResponseRef.current = true;
+    loadingIndicatorActiveRef.current = true;
     hasUnprocessedSpeechRef.current = false;
     accumulatedUtteranceRef.current = '';
+    processedItemIdsRef.current.clear();
+    itemDeltasRef.current.clear();
+    userUiFlushedForTurnRef.current = false;
 
     setStatusText('Thinking & Generating…');
     onSpeechStoppedRef.current?.();
-
-    try {
-      ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
-    } catch (err) {
-      console.warn('commit failed (may already be committed):', err);
-    }
 
     try {
       ws.send(
@@ -408,14 +724,15 @@ export const useRealtimeConversation = ({
     } catch (err) {
       console.error('❌ response.create failed:', err);
       isGeneratingResponseRef.current = false;
+      loadingIndicatorActiveRef.current = false;
+      onAssistantTurnEndRef.current?.();
       setStatusText('Listening for primary speaker voice…');
     }
   }, []);
 
   /**
-   * Schedule audio endpointing check:
-   * Detects natural pauses after speech stops and triggers response generation
-   * only after a complete, meaningful sentence from the primary speaker has concluded.
+   * Schedule intelligent question completion check:
+   * Only schedules once VAD speech has stopped AND all pending transcriptions have finalized.
    */
   const scheduleEndpointCheck = useCallback(() => {
     if (endpointTimerRef.current) {
@@ -423,29 +740,34 @@ export const useRealtimeConversation = ({
       endpointTimerRef.current = null;
     }
 
-    if (isGeneratingResponseRef.current) {
+    if (
+      isGeneratingResponseRef.current ||
+      speechActiveRef.current ||
+      pendingTranscriptionIdsRef.current.size > 0 ||
+      !hasUnprocessedSpeechRef.current
+    ) {
       return;
     }
 
     const currentText = accumulatedUtteranceRef.current.trim();
     if (!isMeaningfulPrimarySpeech(currentText)) {
-      console.log('🔇 [Realtime Endpointing] Skipping endpoint check for non-meaningful speech:', currentText);
+      console.log('🔇 [Realtime Endpointing] Discarding non-meaningful speech:', currentText);
       accumulatedUtteranceRef.current = '';
+      processedItemIdsRef.current.clear();
+      itemDeltasRef.current.clear();
+      userUiFlushedForTurnRef.current = false;
       hasUnprocessedSpeechRef.current = false;
       setStatusText('Listening for primary speaker voice…');
       return;
     }
 
-    // Check if the sentence has completed with terminal punctuation (. ? !)
-    const hasPunctuation = /[.?!]$/.test(currentText);
-    const waitMs = hasPunctuation ? 600 : 1000;
-
-    setStatusText('Verifying primary speaker speech…');
+    const waitMs = evaluateQuestionCompletionWaitMs(currentText);
+    setStatusText('Verifying question completion…');
 
     endpointTimerRef.current = setTimeout(() => {
       endpointTimerRef.current = null;
-      if (speechActiveRef.current) {
-        console.log('🗣️ [Realtime Endpointing] Speech resumed during wait, continuing to listen.');
+      if (speechActiveRef.current || pendingTranscriptionIdsRef.current.size > 0) {
+        console.log('🗣️ [Realtime Endpointing] Speaker resumed or transcription pending, continuing to listen.');
         return;
       }
       triggerResponseGeneration();
@@ -456,35 +778,35 @@ export const useRealtimeConversation = ({
     (stream: MediaStream, captureContext: AudioContext, ws: WebSocket) => {
       const source = captureContext.createMediaStreamSource(stream);
 
-      // 1. High-pass filter to eliminate sub-audio rumble, AC hum, and table thuds below 85Hz
+      // 1. High-pass filter to eliminate sub-audio rumble and hum below 85Hz
       const highpass = captureContext.createBiquadFilter();
       highpass.type = 'highpass';
       highpass.frequency.value = 85;
       highpass.Q.value = 0.707;
       highpassRef.current = highpass;
 
-      // 2. Low-pass filter to cut out high-frequency electrical hiss and ultrasonic clicks above 7500Hz
+      // 2. Low-pass filter to cut out high-frequency electrical hiss and artifacts above 7500Hz
       const lowpass = captureContext.createBiquadFilter();
       lowpass.type = 'lowpass';
       lowpass.frequency.value = 7500;
       lowpass.Q.value = 0.707;
       lowpassRef.current = lowpass;
 
-      // 3. Peaking voice-presence filter centered at 2.2kHz (+3dB) to enhance human vocal clarity
+      // 3. Peaking voice-presence filter centered at 2.2kHz (+2.5dB) for vocal clarity
       const voicePresence = captureContext.createBiquadFilter();
       voicePresence.type = 'peaking';
       voicePresence.frequency.value = 2200;
       voicePresence.Q.value = 1.0;
-      voicePresence.gain.value = 3.0;
+      voicePresence.gain.value = 2.5;
       voicePresenceRef.current = voicePresence;
 
-      // 4. Dynamics compressor to normalize voice levels and attenuate quiet room reflections
+      // 4. Gentle dynamics compressor to level softer remote speaker voices consistently
       const compressor = captureContext.createDynamicsCompressor();
-      compressor.threshold.value = -24;
-      compressor.knee.value = 10;
-      compressor.ratio.value = 4;
-      compressor.attack.value = 0.003;
-      compressor.release.value = 0.25;
+      compressor.threshold.value = -28;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 3;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.2;
       compressorRef.current = compressor;
 
       const processor = captureContext.createScriptProcessor(PROCESSOR_BUFFER_SIZE, 1, 1);
@@ -495,7 +817,7 @@ export const useRealtimeConversation = ({
       processorRef.current = processor;
       muteNodeRef.current = mute;
 
-      // Audio processing graph
+      // Audio processing graph (never routed to audible speakers to avoid feedback)
       source.connect(highpass);
       highpass.connect(lowpass);
       lowpass.connect(voicePresence);
@@ -504,9 +826,17 @@ export const useRealtimeConversation = ({
       processor.connect(mute);
       mute.connect(captureContext.destination);
 
-      // Noise gate threshold: RMS below NOISE_GATE_RMS is treated as environmental silence
-      const NOISE_GATE_RMS = 0.015;
-      const silentBuffer = new Float32Array(PROCESSOR_BUFFER_SIZE);
+      // Adaptive noise gate with hangover (~500ms) and smooth fade-out to preserve soft consonants & word endings
+      const HANGOVER_FRAMES = 6;
+      const MIN_GATE_RMS = 0.002;
+      let noiseFloor = 0.001;
+      let gateOpen = false;
+      let hangoverRemaining = 0;
+      const targetSampleCount = Math.max(
+        1,
+        Math.round(PROCESSOR_BUFFER_SIZE * (SAMPLE_RATE / (captureContext.sampleRate || SAMPLE_RATE)))
+      );
+      const silentResampledBuffer = new Float32Array(targetSampleCount);
 
       processor.onaudioprocess = (event) => {
         if (!wantActiveRef.current) return;
@@ -518,16 +848,41 @@ export const useRealtimeConversation = ({
 
         const channel = event.inputBuffer.getChannelData(0);
 
-        // Compute RMS energy
         let sum = 0;
-        for (let i = 0; i < channel.length; i++) {
+        for (let i = 0; i < channel.length; i += 1) {
           sum += channel[i] * channel[i];
         }
         const rms = Math.sqrt(sum / channel.length);
 
-        // Filter out quiet environmental noises, keyboard clicks, breathing, and room hum:
-        // If energy is below the primary speech threshold, substitute with clean silence
-        const dataToSend = rms >= NOISE_GATE_RMS ? channel : silentBuffer;
+        if (!gateOpen) {
+          noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.003) * 0.04;
+        }
+        const gateThreshold = Math.max(MIN_GATE_RMS, noiseFloor * 2.2);
+
+        let gatedChannel: Float32Array;
+        if (rms >= gateThreshold) {
+          gateOpen = true;
+          hangoverRemaining = HANGOVER_FRAMES;
+          gatedChannel = channel;
+        } else if (hangoverRemaining > 0) {
+          hangoverRemaining -= 1;
+          gatedChannel = channel;
+        } else if (gateOpen) {
+          // Smooth fade-out transition frame so gate closure never produces click artifacts
+          gateOpen = false;
+          const faded = new Float32Array(channel.length);
+          for (let i = 0; i < channel.length; i += 1) {
+            faded[i] = channel[i] * (1 - i / channel.length);
+          }
+          gatedChannel = faded;
+        } else {
+          gatedChannel = silentResampledBuffer;
+        }
+
+        const pcmInput =
+          gatedChannel === silentResampledBuffer
+            ? silentResampledBuffer
+            : resampleToTargetRate(gatedChannel, captureContext.sampleRate, SAMPLE_RATE);
 
         audioChunkCountRef.current += 1;
 
@@ -535,7 +890,7 @@ export const useRealtimeConversation = ({
           ws.send(
             JSON.stringify({
               type: 'input_audio_buffer.append',
-              audio: arrayBufferToBase64(floatTo16BitPCM(dataToSend))
+              audio: arrayBufferToBase64(floatTo16BitPCM(pcmInput))
             })
           );
         } catch (err) {
@@ -545,8 +900,9 @@ export const useRealtimeConversation = ({
 
       stream.getAudioTracks().forEach((track) => {
         track.onended = () => {
-          console.warn('🔊 Audio track ended unexpectedly');
-          setStatusText('Audio disconnected');
+          if (!wantActiveRef.current) return;
+          console.warn('🔊 System loopback audio track ended unexpectedly');
+          setStatusText('System audio disconnected');
           wantActiveRef.current = false;
           cleanup();
         };
@@ -566,7 +922,7 @@ export const useRealtimeConversation = ({
     intentionalCloseRef.current = false;
     wantActiveRef.current = true;
     setIsListening(true);
-    setStatusText('Activating real-time voice listening…');
+    setStatusText('Activating system audio listening…');
 
     let stream: MediaStream | null = null;
     let captureContext: AudioContext | null = null;
@@ -576,12 +932,24 @@ export const useRealtimeConversation = ({
       audioContextRef.current = captureContext;
       await captureContext.resume();
 
-      // Capture primary speaker audio stream with hardware noise suppression & echo cancellation
-      stream = await capturePrimaryAudioStream();
+      if (!wantActiveRef.current) {
+        cleanup();
+        return;
+      }
+
+      // Capture system output audio loopback ONLY (microphone completely excluded)
+      stream = await captureSystemOutputAudioStream();
+
+      if (!wantActiveRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        cleanup();
+        return;
+      }
+
       streamRef.current = stream;
 
       const audioTrack = stream.getAudioTracks()[0];
-      console.log('🔊 Connected primary audio track:', audioTrack?.label, 'state:', audioTrack?.readyState);
+      console.log('🔊 Connected system output audio track:', audioTrack?.label, 'state:', audioTrack?.readyState);
 
       const apiKey = import.meta.env.VITE_API_KEY;
       if (!apiKey) {
@@ -597,7 +965,7 @@ export const useRealtimeConversation = ({
       ws.onopen = () => {
         if (!wantActiveRef.current || !captureContext || !stream) return;
 
-        console.log('✅ Realtime WS connected (primary speaker voice listening active)');
+        console.log('✅ Realtime WS connected (system output loopback active)');
         setIsActive(true);
         setIsListening(true);
         setStatusText('Listening for primary speaker voice…');
@@ -617,81 +985,186 @@ export const useRealtimeConversation = ({
               console.log('📡', msg.type);
               break;
 
-            case 'input_audio_buffer.speech_started':
+            case 'input_audio_buffer.speech_started': {
               console.log('🗣️ [Realtime VAD] Primary speaker speech started');
               speechActiveRef.current = true;
-              hasUnprocessedSpeechRef.current = true;
+              if (msg.item_id) {
+                pendingTranscriptionIdsRef.current.add(msg.item_id);
+              }
               if (endpointTimerRef.current) {
                 clearTimeout(endpointTimerRef.current);
                 endpointTimerRef.current = null;
                 console.log('⏳ [Realtime VAD] Cancelled endpoint timer — speaker resumed speaking');
               }
-              setStatusText('Listening to primary speaker…');
+              if (!isGeneratingResponseRef.current) {
+                setStatusText('Listening to primary speaker…');
+              }
               break;
+            }
 
-            case 'conversation.item.input_audio_transcription.delta':
+            case 'input_audio_buffer.committed': {
+              if (msg.item_id && !processedItemIdsRef.current.has(msg.item_id)) {
+                pendingTranscriptionIdsRef.current.add(msg.item_id);
+              }
+              break;
+            }
+
+            case 'conversation.item.input_audio_transcription.delta': {
               if (msg.delta) {
+                const rawDelta = msg.delta as string;
+                if (/^\[.+\]$/.test(rawDelta.trim())) {
+                  break;
+                }
+
+                const itemId = (msg.item_id as string) || '__default__';
+                const nextItemDelta = (itemDeltasRef.current.get(itemId) || '') + rawDelta;
+                itemDeltasRef.current.set(itemId, nextItemDelta);
                 hasUnprocessedSpeechRef.current = true;
+
                 if (endpointTimerRef.current) {
                   clearTimeout(endpointTimerRef.current);
                   endpointTimerRef.current = null;
                 }
-                // Only pass deltas that aren't raw hallucinated brackets
-                if (!/^\[.+\]$/.test(msg.delta.trim())) {
-                  onUserTranscriptDeltaRef.current?.(msg.delta);
-                }
-              }
-              break;
 
-            case 'conversation.item.input_audio_transcription.completed':
-            case 'conversation.item.input_audio_transcription.done': {
-              const transcript = msg.transcript?.trim();
-              if (transcript) {
-                // If standalone transcript is an isolated filler word (e.g. "Hmm", "OK"),
-                // and there is no prior accumulated context, discard it
-                const isIsolatedFiller = !isMeaningfulPrimarySpeech(transcript) && !accumulatedUtteranceRef.current;
-                if (isIsolatedFiller) {
-                  console.log('🔇 [Realtime Filter] Discarding isolated filler transcript:', transcript);
-                  break;
-                }
+                // Buffer initial deltas until meaningful speech is confirmed so fillers ("OK", "Hmm") never leak into UI
+                if (!isGeneratingResponseRef.current) {
+                  const preview = accumulatedUtteranceRef.current
+                    ? `${accumulatedUtteranceRef.current} ${nextItemDelta.trim()}`
+                    : nextItemDelta.trim();
 
-                hasUnprocessedSpeechRef.current = true;
-                // Accumulate completed segment into full sentence
-                if (!accumulatedUtteranceRef.current.includes(transcript)) {
-                  accumulatedUtteranceRef.current = accumulatedUtteranceRef.current
-                    ? `${accumulatedUtteranceRef.current} ${transcript}`
-                    : transcript;
-                }
-
-                // Only surface to user transcript if utterance has meaningful content
-                if (isMeaningfulPrimarySpeech(accumulatedUtteranceRef.current)) {
-                  onUserTranscriptRef.current(accumulatedUtteranceRef.current);
-                }
-
-                // If speech has already paused, schedule endpoint check with finalized text
-                if (!speechActiveRef.current && hasUnprocessedSpeechRef.current) {
-                  scheduleEndpointCheck();
+                  if (userUiFlushedForTurnRef.current || isMeaningfulPrimarySpeech(preview)) {
+                    userUiFlushedForTurnRef.current = true;
+                    onUserTranscriptRef.current(preview);
+                  }
                 }
               }
               break;
             }
 
-            case 'input_audio_buffer.speech_stopped':
-              console.log('🤫 [Realtime VAD] Speech pause detected by VAD');
-              speechActiveRef.current = false;
-              if (hasUnprocessedSpeechRef.current) {
+            case 'conversation.item.input_audio_transcription.completed':
+            case 'conversation.item.input_audio_transcription.done': {
+              const itemId = (msg.item_id as string) || '__default__';
+              pendingTranscriptionIdsRef.current.delete(itemId);
+              itemDeltasRef.current.delete(itemId);
+
+              const transcript = msg.transcript?.trim();
+              if (transcript) {
+                if (!isMeaningfulPrimarySpeech(transcript)) {
+                  console.log('🔇 [Realtime Filter] Discarding isolated filler/noise transcript:', transcript);
+                  // Remove discarded filler audio item from server conversation so it never pollutes context
+                  if (msg.item_id && ws.readyState === WebSocket.OPEN) {
+                    try {
+                      ws.send(JSON.stringify({ type: 'conversation.item.delete', item_id: msg.item_id }));
+                    } catch {
+                      // ignore
+                    }
+                  }
+
+                  if (
+                    !accumulatedUtteranceRef.current &&
+                    !speechActiveRef.current &&
+                    pendingTranscriptionIdsRef.current.size === 0 &&
+                    !isGeneratingResponseRef.current
+                  ) {
+                    hasUnprocessedSpeechRef.current = false;
+                    setStatusText('Listening for primary speaker voice…');
+                  } else if (
+                    accumulatedUtteranceRef.current &&
+                    !speechActiveRef.current &&
+                    pendingTranscriptionIdsRef.current.size === 0 &&
+                    hasUnprocessedSpeechRef.current &&
+                    !isGeneratingResponseRef.current
+                  ) {
+                    scheduleEndpointCheck();
+                  }
+                  break;
+                }
+
+                hasUnprocessedSpeechRef.current = true;
+                if (!processedItemIdsRef.current.has(itemId)) {
+                  processedItemIdsRef.current.add(itemId);
+                  accumulatedUtteranceRef.current = accumulatedUtteranceRef.current
+                    ? `${accumulatedUtteranceRef.current} ${transcript}`
+                    : transcript;
+                }
+
+                if (!isGeneratingResponseRef.current && isMeaningfulPrimarySpeech(accumulatedUtteranceRef.current)) {
+                  userUiFlushedForTurnRef.current = true;
+                  onUserTranscriptRef.current(accumulatedUtteranceRef.current);
+                }
+
+                if (
+                  !speechActiveRef.current &&
+                  pendingTranscriptionIdsRef.current.size === 0 &&
+                  hasUnprocessedSpeechRef.current &&
+                  !isGeneratingResponseRef.current
+                ) {
+                  scheduleEndpointCheck();
+                }
+              } else if (
+                !speechActiveRef.current &&
+                pendingTranscriptionIdsRef.current.size === 0 &&
+                hasUnprocessedSpeechRef.current &&
+                !isGeneratingResponseRef.current
+              ) {
                 scheduleEndpointCheck();
               }
               break;
+            }
+
+            case 'conversation.item.input_audio_transcription.failed': {
+              const itemId = (msg.item_id as string) || '__default__';
+              pendingTranscriptionIdsRef.current.delete(itemId);
+              itemDeltasRef.current.delete(itemId);
+              console.warn('⚠️ [Realtime Transcription] Item transcription failed:', msg.error || itemId);
+
+              if (
+                accumulatedUtteranceRef.current &&
+                !speechActiveRef.current &&
+                pendingTranscriptionIdsRef.current.size === 0 &&
+                hasUnprocessedSpeechRef.current &&
+                !isGeneratingResponseRef.current
+              ) {
+                scheduleEndpointCheck();
+              } else if (
+                !speechActiveRef.current &&
+                pendingTranscriptionIdsRef.current.size === 0 &&
+                !isGeneratingResponseRef.current
+              ) {
+                setStatusText('Listening for primary speaker voice…');
+              }
+              break;
+            }
+
+            case 'input_audio_buffer.speech_stopped': {
+              console.log('🤫 [Realtime VAD] Speech pause detected by VAD');
+              speechActiveRef.current = false;
+              if (msg.item_id && !processedItemIdsRef.current.has(msg.item_id)) {
+                pendingTranscriptionIdsRef.current.add(msg.item_id);
+              }
+
+              if (pendingTranscriptionIdsRef.current.size > 0) {
+                if (!isGeneratingResponseRef.current) {
+                  setStatusText('Processing speech…');
+                }
+              } else if (hasUnprocessedSpeechRef.current && !isGeneratingResponseRef.current) {
+                scheduleEndpointCheck();
+              } else if (!isGeneratingResponseRef.current) {
+                setStatusText('Listening for primary speaker voice…');
+              }
+              break;
+            }
 
             case 'response.created':
               isGeneratingResponseRef.current = true;
+              loadingIndicatorActiveRef.current = true;
               setStatusText('Thinking & Generating…');
               onAssistantTurnStartRef.current();
               break;
 
             case 'response.output_text.delta':
               if (msg.delta) {
+                loadingIndicatorActiveRef.current = false;
                 onAssistantDeltaRef.current(msg.delta);
               }
               break;
@@ -700,21 +1173,32 @@ export const useRealtimeConversation = ({
             case 'response.cancelled':
               console.log('✅ [Realtime] Response finished');
               isGeneratingResponseRef.current = false;
+              loadingIndicatorActiveRef.current = false;
               onAssistantTurnEndRef.current?.();
-              setStatusText('Listening for primary speaker voice…');
 
-              // If new speech was detected while the response was concluding, schedule check
-              if (hasUnprocessedSpeechRef.current && !speechActiveRef.current) {
-                scheduleEndpointCheck();
+              if (hasUnprocessedSpeechRef.current && isMeaningfulPrimarySpeech(accumulatedUtteranceRef.current)) {
+                userUiFlushedForTurnRef.current = true;
+                onUserTranscriptRef.current(accumulatedUtteranceRef.current);
+                if (!speechActiveRef.current && pendingTranscriptionIdsRef.current.size === 0) {
+                  scheduleEndpointCheck();
+                } else {
+                  setStatusText('Listening to primary speaker…');
+                }
+              } else {
+                setStatusText('Listening for primary speaker voice…');
               }
               break;
 
             case 'error': {
               const errMsg = msg.error?.message || JSON.stringify(msg.error);
               console.error('❌ Realtime server error:', msg.error);
-              const recoverable =
-                /buffer|cancel|already|empty|too small|no active response/i.test(errMsg || '');
+              const recoverable = /buffer|cancel|already|empty|too small|no active response|item.*not found/i.test(
+                errMsg || ''
+              );
               if (!recoverable) {
+                isGeneratingResponseRef.current = false;
+                loadingIndicatorActiveRef.current = false;
+                onAssistantTurnEndRef.current?.();
                 setStatusText(errMsg || 'Realtime error');
               }
               break;
@@ -746,6 +1230,13 @@ export const useRealtimeConversation = ({
         const wasIntentional = intentionalCloseRef.current;
         intentionalCloseRef.current = false;
 
+        const hadPendingAssistantTurn = isGeneratingResponseRef.current || loadingIndicatorActiveRef.current;
+        isGeneratingResponseRef.current = false;
+        loadingIndicatorActiveRef.current = false;
+        if (hadPendingAssistantTurn) {
+          onAssistantTurnEndRef.current?.();
+        }
+
         teardownMedia();
         setIsActive(false);
         setIsListening(false);
@@ -762,10 +1253,10 @@ export const useRealtimeConversation = ({
         }
       };
     } catch (err: any) {
-      console.error('❌ Failed to start Realtime voice listening:', err);
+      console.error('❌ Failed to start Realtime system audio listening:', err);
       wantActiveRef.current = false;
       startingRef.current = false;
-      setStatusText(err?.message || 'Could not start voice listening');
+      setStatusText(err?.message || 'Could not start system audio listening');
       cleanup();
     }
   }, [attachPrimaryAudioPipeline, cleanup, scheduleEndpointCheck, teardownMedia]);

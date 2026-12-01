@@ -318,7 +318,12 @@ app.whenReady().then(() => {
       .then((sources) => {
         const screenSource =
           sources.find((s) => s.name.includes('Screen') || s.name.includes('Entire Screen')) || sources[0];
-        console.log('🔊 [MAIN] setDisplayMediaRequestHandler routed to screen source:', screenSource?.name);
+        if (!screenSource) {
+          console.warn('⚠️ [MAIN] No screen source available for system audio loopback');
+          callback({});
+          return;
+        }
+        console.log('🔊 [MAIN] setDisplayMediaRequestHandler routed to screen source:', screenSource.name);
         callback({
           video: screenSource,
           audio: 'loopback'
@@ -326,7 +331,7 @@ app.whenReady().then(() => {
       })
       .catch((err) => {
         console.error('❌ [MAIN] Error in setDisplayMediaRequestHandler:', err);
-        callback({ video: null as any, audio: null as any });
+        callback({});
       });
   });
 

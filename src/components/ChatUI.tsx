@@ -44,7 +44,8 @@ export default function ChatUI() {
     isInitializing,
     isTranscribing,
     startRecording: startSystemRecording,
-    stopRecording: stopSystemRecording
+    stopRecording: stopSystemRecording,
+    cancelRecording: cancelSystemRecording
   } = useAudioRecording({
     onTranscriptionComplete: (text) => {
       handleSend(text);
@@ -68,6 +69,22 @@ export default function ChatUI() {
     onAssistantTurnEnd: finishRealtimeAssistantTurn
   });
 
+  const isRealtimeModeActive = isRealtime || isListening;
+
+  const handleStartRealtime = () => {
+    if (isRecordingSystem) {
+      cancelSystemRecording();
+    }
+    void startRealtime();
+  };
+
+  const handleToggleRealtime = () => {
+    if (!isRealtimeModeActive && isRecordingSystem) {
+      cancelSystemRecording();
+    }
+    toggleRealtime();
+  };
+
   const {
     isProcessing: isProcessingScreenshot,
     isAreaCaptureMode,
@@ -88,14 +105,14 @@ export default function ChatUI() {
     isInitializing,
     isProcessingScreenshot,
     isAreaCaptureMode,
-    isRealtime,
+    isRealtime: isRealtimeModeActive,
     onStartRecording: startSystemRecording,
     onStopRecording: stopSystemRecording,
     onTakeScreenshot: takeScreenshot,
     onEnterAreaCaptureMode: () => setIsAreaCaptureMode(true),
-    onStartRealtime: startRealtime,
+    onStartRealtime: handleStartRealtime,
     onStopRealtime: stopRealtime,
-    onToggleRealtime: toggleRealtime
+    onToggleRealtime: handleToggleRealtime
   });
 
   useEffect(() => {
@@ -188,9 +205,9 @@ export default function ChatUI() {
         isRealtime={isRealtime}
         isListening={isListening}
         realtimeStatus={realtimeStatus}
-        startRealtime={startRealtime}
+        startRealtime={handleStartRealtime}
         stopRealtime={stopRealtime}
-        toggleRealtime={toggleRealtime}
+        toggleRealtime={handleToggleRealtime}
         isProcessingScreenshot={isProcessingScreenshot}
         isAreaCaptureMode={isAreaCaptureMode}
         onEnterAreaCaptureMode={() => setIsAreaCaptureMode(true)}
