@@ -71,7 +71,7 @@ export const useChat = () => {
 
         const promptText =
           userText ||
-          'This is a technical development problem or code question. Provide the solution or shortest explanation strictly from the development perspective of the stated skills (React, TypeScript, JavaScript, Golang, Node.js, Python, Docker, CI/CD, Cloud, AI integration). Do NOT go outside the context provided in the image.';
+          'This is a technical development problem or code question. Provide the solution or shortest explanation strictly from the development perspective of the stated skills (React, TypeScript, JavaScript, Golang, Node.js, Python, Generative AI, Docker, CI/CD, Cloud, AI integration). Do NOT go outside the context provided in the image.';
 
         const contentPayload: any[] = [
           {

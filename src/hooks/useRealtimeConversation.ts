@@ -87,6 +87,8 @@ const isMeaningfulPrimarySpeech = (text: string): boolean => {
     const TECHNICAL_QUERY_KEYWORDS = new Set([
       'explain', 'clarify', 'elaborate', 'continue', 'reconcile',
       'docker', 'kubernetes', 'typescript', 'javascript', 'react', 'redux', 'nextjs',
+      'python', 'fastapi', 'django', 'flask', 'pydantic', 'asyncio', 'pytest', 'pytorch',
+      'llm', 'rag', 'genai', 'embeddings', 'langchain', 'langgraph', 'transformers', 'openai',
       'architecture', 'hydrate', 'memoize', 'debounce', 'throttle'
     ]);
     if (!TECHNICAL_QUERY_KEYWORDS.has(singleWord)) {
