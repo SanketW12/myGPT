@@ -119,35 +119,133 @@ export default function ChatUI() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
+  const resizeStateRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startScreenX: number;
+    startScreenY: number;
+    startWidth: number;
+    startHeight: number;
+    latestScreenX: number;
+    latestScreenY: number;
+    rafId: number | null;
+  }>({
+    active: false,
+    pointerId: null,
+    startScreenX: 0,
+    startScreenY: 0,
+    startWidth: 0,
+    startHeight: 0,
+    latestScreenX: 0,
+    latestScreenY: 0,
+    rafId: null
+  });
+
+  const flushCornerResize = () => {
+    const state = resizeStateRef.current;
+    if (!state.active) return;
+
+    const targetWidth = Math.max(320, Math.round(state.startWidth + (state.latestScreenX - state.startScreenX)));
+    const targetHeight = Math.max(350, Math.round(state.startHeight + (state.latestScreenY - state.startScreenY)));
+    window?.Main?.setWindowSize?.(targetWidth, targetHeight);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (resizeStateRef.current.rafId !== null) {
+        cancelAnimationFrame(resizeStateRef.current.rafId);
+      }
+      document.body.classList.remove('resizing-window');
+    };
+  }, []);
+
   // Handler for cursor corner-drag resizing (reduce or expand window)
-  const handleCornerResizeStart = (e: React.MouseEvent) => {
+  const handleCornerResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    let prevX = e.screenX;
-    let prevY = e.screenY;
+
+    const handleEl = e.currentTarget;
+    try {
+      handleEl.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if pointer capture is unavailable
+    }
+
+    const state = resizeStateRef.current;
+    if (state.rafId !== null) {
+      cancelAnimationFrame(state.rafId);
+      state.rafId = null;
+    }
+
+    state.active = true;
+    state.pointerId = e.pointerId;
+    state.startScreenX = e.screenX;
+    state.startScreenY = e.screenY;
+    state.latestScreenX = e.screenX;
+    state.latestScreenY = e.screenY;
+    state.startWidth = window.innerWidth;
+    state.startHeight = window.innerHeight;
 
     document.body.classList.add('resizing-window');
 
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      const deltaX = moveEvent.screenX - prevX;
-      const deltaY = moveEvent.screenY - prevY;
-      prevX = moveEvent.screenX;
-      prevY = moveEvent.screenY;
-      if (deltaX !== 0 || deltaY !== 0) {
-        window?.Main?.resizeWindow?.(deltaX, deltaY);
+    // Reconcile initial dimensions with actual Electron window bounds (DIPs)
+    window?.Main?.getWindowBounds?.()
+      .then((bounds) => {
+        if (resizeStateRef.current.active && bounds?.width && bounds?.height) {
+          resizeStateRef.current.startWidth = bounds.width;
+          resizeStateRef.current.startHeight = bounds.height;
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+  };
+
+  const handleCornerResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = resizeStateRef.current;
+    if (!state.active || state.pointerId !== e.pointerId) return;
+
+    state.latestScreenX = e.screenX;
+    state.latestScreenY = e.screenY;
+
+    if (state.rafId === null) {
+      state.rafId = requestAnimationFrame(() => {
+        resizeStateRef.current.rafId = null;
+        flushCornerResize();
+      });
+    }
+  };
+
+  const handleCornerResizeEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = resizeStateRef.current;
+    if (!state.active || (state.pointerId !== null && state.pointerId !== e.pointerId)) return;
+
+    state.latestScreenX = e.screenX;
+    state.latestScreenY = e.screenY;
+
+    if (state.rafId !== null) {
+      cancelAnimationFrame(state.rafId);
+      state.rafId = null;
+    }
+    if (state.latestScreenX !== state.startScreenX || state.latestScreenY !== state.startScreenY) {
+      flushCornerResize();
+    }
+
+    state.active = false;
+    state.pointerId = null;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    };
+    } catch {
+      // ignore
+    }
 
-    const handleMouseUp = () => {
-      document.body.classList.remove('resizing-window');
-      document.body.style.cursor = 'default';
-      document.documentElement.style.cursor = 'default';
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    document.body.classList.remove('resizing-window');
+    document.body.style.cursor = 'default';
+    document.documentElement.style.cursor = 'default';
   };
 
   return (
@@ -215,9 +313,13 @@ export default function ChatUI() {
 
       {/* Interactive Bottom-Right Corner Resize Handle (Normal Arrow Cursor) */}
       <div
-        className="undraggable absolute bottom-0 right-0 w-6 h-6 !cursor-default z-50 flex items-end justify-end p-1 text-gray-500 hover:text-white transition-colors select-none"
+        className="undraggable absolute bottom-0 right-0 w-7 h-7 !cursor-default z-50 flex items-end justify-end p-1.5 bg-white/[0.01] text-gray-500 hover:text-white transition-colors select-none touch-none"
         style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-        onMouseDown={handleCornerResizeStart}
+        onPointerDown={handleCornerResizeStart}
+        onPointerMove={handleCornerResizeMove}
+        onPointerUp={handleCornerResizeEnd}
+        onPointerCancel={handleCornerResizeEnd}
+        onLostPointerCapture={handleCornerResizeEnd}
       >
         <svg
           className="w-3.5 h-3.5 opacity-60 hover:opacity-100 pointer-events-none"

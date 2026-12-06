@@ -76,7 +76,8 @@ async function createWindow() {
     y: 10, // At the top of the screen
     frame: false,
     show: true,
-    resizable: false, // Disables OS-level native window edge double-arrow resize cursors while allowing programmatic resizing via window.setSize
+    // Windows ignores programmatic window.setSize() when resizable is false; keep it enabled on win32
+    resizable: process.platform === 'win32',
     minWidth: 320,
     minHeight: 350,
     fullscreenable: true,
@@ -206,43 +207,62 @@ async function createWindow() {
     window.setPosition(Math.round(x + deltaX), Math.round(y + deltaY));
   });
 
+  const MIN_WIDTH = 320;
+  const MIN_HEIGHT = 350;
+  let isCompact = false;
+
+  const applyWindowSize = (
+    sender: Electron.WebContents | undefined,
+    targetWidth: number,
+    targetHeight: number
+  ) => {
+    if (!window || window.isDestroyed()) return;
+    if (window.isMaximized()) {
+      window.unmaximize();
+    }
+    const w = Math.max(MIN_WIDTH, Math.round(targetWidth));
+    const h = Math.max(MIN_HEIGHT, Math.round(targetHeight));
+
+    if (process.platform === 'win32') {
+      if (!window.isResizable()) {
+        window.setResizable(true);
+      }
+      window.setSize(w, h);
+    } else {
+      window.setSize(w, h);
+      window.setResizable(false);
+    }
+
+    const updatedBounds = window.getBounds();
+    isCompact = updatedBounds.width <= 450;
+    sender?.send('window-size-changed', {
+      isCompact,
+      width: updatedBounds.width,
+      height: updatedBounds.height
+    });
+  };
+
   // Resize window by delta (e.g. from corner resize grip)
   ipcMain.on('resize-window', (event, { deltaX, deltaY }: { deltaX: number; deltaY: number }) => {
-    if (!window) return;
+    if (!window || window.isDestroyed()) return;
     const { width: currentW, height: currentH } = window.getBounds();
-    const newWidth = Math.max(320, Math.round(currentW + deltaX));
-    const newHeight = Math.max(350, Math.round(currentH + deltaY));
-    window.setSize(newWidth, newHeight);
-    window.setResizable(false);
-    const isCompact = newWidth <= 450;
-    event?.sender?.send('window-size-changed', { isCompact, width: newWidth, height: newHeight });
+    applyWindowSize(event?.sender, currentW + deltaX, currentH + deltaY);
   });
 
   // Explicitly set window dimensions
   ipcMain.on('set-window-size', (event, { width: newW, height: newH }: { width: number; height: number }) => {
-    if (!window) return;
-    const w = Math.max(320, Math.round(newW));
-    const h = Math.max(350, Math.round(newH));
-    window.setSize(w, h);
-    window.setResizable(false);
-    const isCompact = w <= 450;
-    event?.sender?.send('window-size-changed', { isCompact, width: w, height: h });
+    applyWindowSize(event?.sender, newW, newH);
   });
 
   // Toggle between standard (700x700) and compact reduced size (380x520)
-  let isCompact = false;
   ipcMain.on('toggle-window-size', (event) => {
-    if (!window) return;
+    if (!window || window.isDestroyed()) return;
     const bounds = window.getBounds();
     if (bounds.width > 450) {
-      window.setSize(380, 520);
-      isCompact = true;
+      applyWindowSize(event?.sender, 380, 520);
     } else {
-      window.setSize(700, 700);
-      isCompact = false;
+      applyWindowSize(event?.sender, 700, 700);
     }
-    window.setResizable(false);
-    event?.sender?.send('window-size-changed', { isCompact, width: window.getBounds().width, height: window.getBounds().height });
   });
 
   ipcMain.handle('get-window-bounds', () => {
