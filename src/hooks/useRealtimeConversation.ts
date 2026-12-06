@@ -403,7 +403,7 @@ const buildRealtimeInstructions = (instructions: string) => {
 - STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okay", "Hmm", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
 - Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
-- Always cover both React.js and React Native wherever the concept is applicable, and follow the mandatory 5-part response structure: 1. Direct Answer, 2. React.js Implementation, 3. React Native Implementation, 4. Key Differences, and 5. Best Practices.`;
+- Always cover both React.js and React Native wherever the concept is applicable, and follow the mandatory 4-part response structure: 1. Direct Answer, 2. React.js Implementation, 3. React Native Implementation, and 4. Key Differences (do NOT include a Best Practices section unless explicitly asked).`;
 };
 
 /**
