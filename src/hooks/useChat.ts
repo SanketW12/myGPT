@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import OpenAI from 'openai';
-import { FULL_STACK_DEVELOPER_PROMPT } from '../prompts/fullStackDeveloper';
+import { REACT_NATIVE_DEVELOPER_PROMPT } from '../prompts/reactNativeDeveloper';
 
 const DEFAULT_TEMPERATURE = Number(import.meta.env.VITE_TEMPERATURE || 0.2);
 const CHAT_MODEL = import.meta.env.VITE_MODEL || 'gpt-4o-mini';
@@ -19,7 +19,7 @@ interface Message {
 
 export const useChat = () => {
   const systemPrompt =
-    import.meta.env.VITE_SYSTEM_PROMPT || FULL_STACK_DEVELOPER_PROMPT;
+    import.meta.env.VITE_SYSTEM_PROMPT || REACT_NATIVE_DEVELOPER_PROMPT;
 
   const [messages, setMessages] = useState<Message[]>(() => {
     const saved = localStorage.getItem('chatMessages');
@@ -71,7 +71,7 @@ export const useChat = () => {
 
         const promptText =
           userText ||
-          'This is a technical development problem or code question. Provide the solution or shortest explanation strictly from the development perspective of the stated skills (React, TypeScript, JavaScript, Golang, Node.js, Python, Generative AI, Docker, CI/CD, Cloud, AI integration). Do NOT go outside the context provided in the image.';
+          'This is a technical development problem or code question. Provide the solution from the perspective of an experienced React.js and React Native Developer, covering both React.js and React Native (wherever applicable) in the mandatory 5-part format (Direct Answer, React.js Implementation, React Native Implementation, Key Differences, Best Practices). Do NOT go outside the context provided in the image.';
 
         const contentPayload: any[] = [
           {
@@ -84,7 +84,7 @@ export const useChat = () => {
         const stream = await openaiClient.responses.create(
           {
             model: CHAT_MODEL,
-            max_output_tokens: 800,
+            max_output_tokens: 1600,
             temperature: DEFAULT_TEMPERATURE,
             stream: true,
             instructions: systemPrompt,
@@ -146,7 +146,7 @@ export const useChat = () => {
         {
           model: CHAT_MODEL,
           stream: true,
-          max_output_tokens: 800,
+          max_output_tokens: 1600,
           temperature: DEFAULT_TEMPERATURE,
           instructions: systemPrompt,
           input: [
@@ -204,7 +204,7 @@ export const useChat = () => {
         {
           model: CHAT_MODEL,
           stream: true,
-          max_output_tokens: 800,
+          max_output_tokens: 1600,
           temperature: DEFAULT_TEMPERATURE,
           instructions: systemPrompt,
           previous_response_id: assistantPreviousResponseIdRef.current || undefined,

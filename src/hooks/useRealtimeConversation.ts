@@ -195,7 +195,28 @@ const TECHNICAL_QUERY_KEYWORDS = new Set([
   'closures',
   'promises',
   'concurrency',
-  'goroutines'
+  'goroutines',
+  'native',
+  'expo',
+  'flatlist',
+  'sectionlist',
+  'scrollview',
+  'stylesheet',
+  'flexbox',
+  'reanimated',
+  'hermes',
+  'metro',
+  'asyncstorage',
+  'navigation',
+  'webview',
+  'ios',
+  'android',
+  'fabric',
+  'turbomodules',
+  'jsi',
+  'pressable',
+  'gesture',
+  'deeplink'
 ]);
 
 const INCOMPLETE_TRAILING_WORDS = new Set([
@@ -382,7 +403,7 @@ const buildRealtimeInstructions = (instructions: string) => {
 - STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okay", "Hmm", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
 - Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
-- Follow the mandatory response structure: lead with the Direct Answer, followed by a concrete Real-World Example from 5 years of production experience.`;
+- Always cover both React.js and React Native wherever the concept is applicable, and follow the mandatory 5-part response structure: 1. Direct Answer, 2. React.js Implementation, 3. React Native Implementation, 4. Key Differences, and 5. Best Practices.`;
 };
 
 /**
