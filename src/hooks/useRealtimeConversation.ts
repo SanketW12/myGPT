@@ -382,7 +382,7 @@ const buildRealtimeInstructions = (instructions: string) => {
 - STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okay", "Hmm", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
 - Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
-- Follow the mandatory response structure: lead with the Direct Answer, followed by a concrete Real-World Example from 5 years of production experience.`;
+- Follow the mandatory response structure: lead with the simplest, most direct answer in natural, humanized spoken words (never high-level abstract fluff, especially for scenario-based questions—state the exact cause and exact fix plainly; for Generative AI questions, give a complete, detailed, step-by-step proper answer inside Direct Answer in simple humanized words), followed by a short, relatable Real-World Example in everyday language.`;
 };
 
 /**

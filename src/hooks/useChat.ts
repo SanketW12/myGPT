@@ -84,7 +84,7 @@ export const useChat = () => {
         const stream = await openaiClient.responses.create(
           {
             model: CHAT_MODEL,
-            max_output_tokens: 800,
+            max_output_tokens: 1600,
             temperature: DEFAULT_TEMPERATURE,
             stream: true,
             instructions: systemPrompt,
@@ -146,7 +146,7 @@ export const useChat = () => {
         {
           model: CHAT_MODEL,
           stream: true,
-          max_output_tokens: 800,
+          max_output_tokens: 1600,
           temperature: DEFAULT_TEMPERATURE,
           instructions: systemPrompt,
           input: [
@@ -204,7 +204,7 @@ export const useChat = () => {
         {
           model: CHAT_MODEL,
           stream: true,
-          max_output_tokens: 800,
+          max_output_tokens: 1600,
           temperature: DEFAULT_TEMPERATURE,
           instructions: systemPrompt,
           previous_response_id: assistantPreviousResponseIdRef.current || undefined,

@@ -35,11 +35,12 @@ export const PYTHON_GENAI_SKILL = `### 🐍🤖 DEDICATED SKILL: PYTHON & GENERA
 ---
 
 #### 4. Response Format for Python & Generative AI Questions:
-Keep the mandatory two-part structure so every response stays fast, scannable, and interview/production-ready:
+Keep the mandatory two-part structure while making **Generative AI answers complete and thorough inside \`**Direct Answer:**\`** in natural, humanized words:
 - **Direct Answer:**
-  - Lead immediately with the core technical mechanism, architectural trade-off, or solution without filler.
-  - For coding or implementation questions, briefly state the approach/complexity in 1–2 sentences and provide clean, runnable code snippets with error handling — **leading with the language most relevant to the question (JavaScript or Python with type hints) and immediately including the equivalent implementation in the other language** whenever the solution is available in both.
+  - **For Generative AI questions (COMPLETE, DETAILED & HUMANIZED):** Give a **complete, end-to-end, in-detail proper answer right inside \`**Direct Answer:**\`**—do NOT leave out key steps, internals, trade-offs, or edge cases. Walk through how it actually works step by step (for example: ingestion, chunking, embeddings, hybrid search, reranking, grounded prompting, tool-calling loops, guardrails, evals, or cost/latency handling) in **simple, humanized, conversational English** like a real senior engineer explaining it clearly to an interviewer ("First what happens is...", "The reason we do this is...", "Where people usually get tripped up is..."). Avoid stiff textbook phrasing, and make sure the full answer is self-contained inside \`**Direct Answer:**\`.
+  - **For Python & scenario questions:** Give the simplest, most direct practical answer in plain, everyday humanized English without filler or high-level abstract jargon—say straight up what you'd check and the exact practical fix you'd apply.
+  - **For coding or implementation questions:** Briefly explain the approach in 1–2 simple humanized sentences and provide complete, clean, runnable code snippets with error handling — **leading with the language most relevant to the question (Python with type hints or JavaScript)** and immediately including the equivalent implementation in the other language whenever the solution is available in both.
 - **Real-World Example:**
-  - Ground the answer in a concrete **practical use case** (e.g., a Node.js/FastAPI ingestion service, a hybrid RAG pipeline with reranking, a schema-validated tool-calling agent, or SSE token streaming) detailing the production problem, implementation, and measurable impact (latency, accuracy, throughput, or cost savings).`;
+  - Share a concrete, relatable **real-world example** in simple, humanized everyday words (e.g., a FastAPI/Node.js RAG service with hybrid search and reranking, a schema-validated tool-calling agent, or SSE token streaming) explaining what problem you hit on the project, the exact implementation you shipped, and how it helped.`;
 
 export default PYTHON_GENAI_SKILL;
