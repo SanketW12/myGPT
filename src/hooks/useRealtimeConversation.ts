@@ -19,7 +19,7 @@ const PROCESSOR_BUFFER_SIZE = 2048;
 // Device classification regexes for strict system-output-only capture (never microphone)
 const LOOPBACK_DEVICE_REGEX = /blackhole|loopback|soundflower|stereo mix|vb-audio|cable output|virtual audio/i;
 const MICROPHONE_DEVICE_REGEX =
-  /\b(mic|microphone|built-in|macbook|airpods|headset|earbuds|webcam|iphone|hands-free)\b/i;
+  /\b(mic|microphone|built-in|internal|array|communications|telephony|macbook|airpods|headset|earbuds|webcam|iphone|hands-free)\b/i;
 
 const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
   const bytes = new Uint8Array(buffer);
@@ -67,8 +67,13 @@ const resampleToTargetRate = (input: Float32Array, sourceRate: number, targetRat
 // Single-word filler tokens, interjections, and passive acknowledgements
 const SINGLE_FILLER_TOKENS = new Set([
   'ok',
+  'okk',
+  'okkk',
   'okay',
+  'mkay',
+  'mmkay',
   'k',
+  'kk',
   'hmm',
   'hmmm',
   'hmmmm',
@@ -122,8 +127,28 @@ const SINGLE_FILLER_TOKENS = new Set([
   'exactly',
   'indeed',
   'correct',
-  'gotcha'
+  'gotcha',
+  'what',
+  'wait',
+  'sorry',
+  'pardon',
+  'perfect',
+  'awesome',
+  'wonderful',
+  'fantastic',
+  'interesting',
+  'understood',
+  'noted',
+  'welcome',
+  'please'
 ]);
+
+// Matches elongated filler interjections like "okkkk", "hmmmm", "uhhhh", "yeahhh"
+const ELONGATED_FILLER_REGEX =
+  /^(o+k+(a+y+)?|h+m+|m+h*m+|u+[hm]+|a+h+|o+h+|e+r+m*|y+e+a*h*|y+e+p+|y+u+p+|h+u+h+|w+o+w+|h+a+(h+a+)*)$/;
+
+const isFillerToken = (token: string): boolean =>
+  SINGLE_FILLER_TOKENS.has(token) || ELONGATED_FILLER_REGEX.test(token);
 
 // Multi-word standalone acknowledgements or conversational noise without a question
 const ISOLATED_FILLER_PHRASES = new Set([
@@ -148,6 +173,8 @@ const ISOLATED_FILLER_PHRASES = new Set([
   'yeah sure',
   'yeah yeah',
   'okay okay',
+  'ok ok',
+  'okk okk',
   'right right',
   'one second',
   'one moment',
@@ -155,9 +182,63 @@ const ISOLATED_FILLER_PHRASES = new Set([
   'just a second',
   'just a moment',
   'let me see',
+  'let me think',
+  'wait a second',
+  'wait a minute',
+  'give me a second',
+  'okay so',
+  'alright so',
+  'good question',
+  'excuse me',
+  'come again',
+  'say again',
+  'say that again',
+  'can you repeat',
+  'can you hear me',
+  'are you there',
+  'am i audible',
+  'good morning',
+  'good afternoon',
+  'good evening',
+  'how are you',
+  'how are you doing',
+  'i am good',
+  'i am fine',
+  'doing good',
+  'doing well',
+  'nice to meet you',
+  'nice meeting you',
+  'thank you so much',
+  'thanks so much',
+  'thank you very much',
+  'you are welcome',
+  'youre welcome',
+  'no problem',
+  'no worries',
+  'thats fine',
+  'that is fine',
+  'sounds great',
+  'looks good',
+  'go ahead',
+  'please go ahead',
+  'take your time',
+  'lets start',
+  'let us start',
+  'lets begin',
+  'let us begin',
+  'can you see my screen',
+  'is my screen visible',
+  'am i visible',
+  'you are on mute',
+  'youre on mute',
+  'you are muted',
+  'youre muted',
   'you know',
   'i mean'
 ]);
+
+const WHISPER_HALLUCINATION_REGEX =
+  /\b(thanks for watching|thank you for watching|please subscribe|like and subscribe|subscribe to|subtitles by|captions by|amara\.org|translated by|see you next time|bye bye|blank audio|inaudible|unintelligible|music playing)\b/i;
 
 const TECHNICAL_QUERY_KEYWORDS = new Set([
   'explain',
@@ -305,11 +386,43 @@ const INCOMPLETE_TRAILING_WORDS = new Set([
   'like',
   'such',
   'versus',
-  'vs'
+  'vs',
+  'regarding',
+  'without',
+  'using',
+  'whether',
+  'explain',
+  'describe',
+  'tell',
+  'give',
+  'show',
+  'walk',
+  'compare',
+  'difference',
+  'mean',
+  'means',
+  'called',
+  'named',
+  'me',
+  'us',
+  'something',
+  'anything',
+  'scenario',
+  'situation',
+  'example',
+  'suppose',
+  'imagine',
+  'assume'
 ]);
 
 const QUESTION_OR_COMMAND_STARTER_REGEX =
   /^(how|what|why|when|where|which|who|whom|can you|could you|would you|will you|do you|did you|have you|are there|is there|explain|describe|compare|tell me|walk me through|give me|write|implement|design|optimize|debug|difference between)\b/i;
+
+const SETUP_CLAUSE_STARTER_REGEX =
+  /^(suppose|imagine|assume|let's say|lets say|say you|if you|when you|given|consider|in a scenario|in case|so basically|okay so|alright so)\b/i;
+
+const EMBEDDED_QUESTION_REGEX =
+  /\b(how|what|why|when|where|which|explain|describe|would you|could you|can you|do you|tell me|walk me)\b/i;
 
 /**
  * Evaluates whether a transcript represents clear, meaningful speech from the primary speaker,
@@ -325,8 +438,18 @@ const isMeaningfulPrimarySpeech = (text: string): boolean => {
     return false;
   }
 
-  // Must contain alphabetic speech content
+  // Filter out common Whisper silence/noise hallucinations
+  if (WHISPER_HALLUCINATION_REGEX.test(clean)) {
+    return false;
+  }
+
+  // Must contain alphabetic speech content and mostly standard English/ASCII characters (reject static/garbled noise)
   if (!/[a-zA-Z]/.test(clean)) {
+    return false;
+  }
+  const nonSpaceChars = clean.replace(/\s+/g, '');
+  const asciiSpeechChars = nonSpaceChars.match(/[a-zA-Z0-9.,?!'"():;/-]/g)?.length ?? 0;
+  if (nonSpaceChars.length > 0 && asciiSpeechChars / nonSpaceChars.length < 0.6) {
     return false;
   }
 
@@ -335,17 +458,17 @@ const isMeaningfulPrimarySpeech = (text: string): boolean => {
     .replace(/^[^\w]+|[^\w]+$/g, '')
     .replace(/\s+/g, ' ');
 
-  if (!normalized || SINGLE_FILLER_TOKENS.has(normalized) || ISOLATED_FILLER_PHRASES.has(normalized)) {
+  if (!normalized || isFillerToken(normalized) || ISOLATED_FILLER_PHRASES.has(normalized)) {
     return false;
   }
 
-  // Tokenize words; discard if every token in the utterance is a filler/acknowledgement (e.g., "Okay, um, yeah")
+  // Tokenize words; discard if every token in the utterance is a filler/acknowledgement (e.g., "Okk, hmm, what?")
   const words = clean.split(/\s+/).filter((w) => w.length > 0);
   const cleanedTokens = words.map((w) => w.toLowerCase().replace(/^[^\w-]+|[^\w-]+$/g, '')).filter(Boolean);
   if (cleanedTokens.length === 0) {
     return false;
   }
-  if (cleanedTokens.every((token) => SINGLE_FILLER_TOKENS.has(token))) {
+  if (cleanedTokens.every((token) => isFillerToken(token))) {
     return false;
   }
 
@@ -359,37 +482,52 @@ const isMeaningfulPrimarySpeech = (text: string): boolean => {
 
 /**
  * Determines how long (in ms) to wait after server VAD silence + transcription completion
- * before concluding the interviewer has finished their complete question.
+ * before concluding the interviewer has finished their complete sentence/question.
  */
 const evaluateQuestionCompletionWaitMs = (text: string): number => {
   const clean = text.trim();
-  if (!clean) return 1000;
+  if (!clean) return 2000;
 
   // Trailing comma, semicolon, colon, dash, or ellipsis strongly indicates continuation
   if (/[,;:\-—]$|\.\.\.$/.test(clean)) {
-    return 1400;
+    return 2600;
   }
 
   const words = clean.split(/\s+/).filter(Boolean);
   const lastWord = (words[words.length - 1] || '').toLowerCase().replace(/^[^\w]+|[^\w]+$/g, '');
 
-  // If sentence ends on a dangling conjunction/preposition/auxiliary/article, wait patiently for continuation
+  // If sentence ends on a dangling conjunction/preposition/auxiliary/article/prompt verb, wait patiently for continuation
   if (INCOMPLETE_TRAILING_WORDS.has(lastWord)) {
-    return 1400;
+    return 2600;
   }
 
-  // Very short fragments without question mark may still be mid-thought
-  if (words.length <= 3 && !clean.endsWith('?')) {
-    return 1100;
+  // Scenario/setup starter without a question asked yet (e.g., "Suppose you have a React app...")
+  if (SETUP_CLAUSE_STARTER_REGEX.test(clean) && !clean.endsWith('?') && !EMBEDDED_QUESTION_REGEX.test(clean)) {
+    return 2600;
   }
 
-  // Clear complete question: server VAD already observed 850ms silence + transcription latency (~200ms)
-  if (clean.endsWith('?') || (QUESTION_OR_COMMAND_STARTER_REGEX.test(clean) && words.length >= 5)) {
-    return 150;
+  // Short fragments without question mark are very likely mid-thought
+  if (words.length <= 4 && !clean.endsWith('?')) {
+    return 2400;
   }
 
-  // Complete declarative prompt or multi-sentence statement: brief grace period for follow-up question
-  return 450;
+  // Very short question ending with '?' (wait slightly longer in case they add a qualifier clause)
+  if (clean.endsWith('?') && words.length <= 4) {
+    return 1200;
+  }
+
+  // Complete question ending with '?' (wait 850ms on top of 1200ms VAD silence so follow-up clauses stay attached)
+  if (clean.endsWith('?')) {
+    return 850;
+  }
+
+  // Clear question/command starter without trailing '?'
+  if (QUESTION_OR_COMMAND_STARTER_REGEX.test(clean) && words.length >= 5) {
+    return 1150;
+  }
+
+  // Declarative context statement: wait patiently for the interviewer to ask the actual question
+  return 2000;
 };
 
 // Build instructions for live voice listening focusing exclusively on the interviewer's system audio
@@ -400,7 +538,7 @@ const buildRealtimeInstructions = (instructions: string) => {
 - You are receiving system output audio exclusively (the interviewer's voice).
 - Focus EXCLUSIVELY on the interviewer's clear and meaningful human speech.
 - STRICTLY IGNORE background noise, environmental sounds, side conversations, room murmurs, and secondary speakers.
-- STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okay", "Hmm", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
+- STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okk", "Okay", "Hmm", "What?", "Wait what?", "Sorry?", "Pardon?", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
 - Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
 - Always cover both React.js and React Native wherever the concept is applicable, and follow the mandatory 4-part response structure: 1. Direct Answer, 2. React.js Implementation, 3. React Native Implementation, and 4. Key Differences (do NOT include a Best Practices section unless explicitly asked).`;
@@ -408,8 +546,8 @@ const buildRealtimeInstructions = (instructions: string) => {
 
 /**
  * Configure Realtime session:
- * - near_field noise reduction preserves clean digital system loopback vocal audio without attenuating softer voices.
- * - Server VAD with balanced threshold (0.5) and 850ms silence duration avoids splitting natural mid-question pauses.
+ * - far_field noise reduction aggressively suppresses background noise, fan hum, room reverb, and non-speech Windows audio.
+ * - Server VAD with balanced threshold (0.52) and 1200ms silence duration avoids unnecessary background triggers while keeping complete sentences together.
  * - create_response: false -> Client-side question completion engine triggers response.create only after the complete question finishes.
  * - interrupt_response: false -> Prevents premature interruption.
  */
@@ -427,7 +565,7 @@ const buildGaSessionUpdate = (instructions: string) => ({
           rate: SAMPLE_RATE
         },
         noise_reduction: {
-          type: 'near_field'
+          type: 'far_field'
         },
         transcription: {
           model: 'gpt-4o-mini-transcribe',
@@ -435,9 +573,9 @@ const buildGaSessionUpdate = (instructions: string) => ({
         },
         turn_detection: {
           type: 'server_vad',
-          threshold: 0.5,
-          prefix_padding_ms: 350,
-          silence_duration_ms: 850,
+          threshold: 0.52,
+          prefix_padding_ms: 400,
+          silence_duration_ms: 1200,
           create_response: false,
           interrupt_response: false
         }
@@ -541,7 +679,6 @@ export const useRealtimeConversation = ({
   const highpassRef = useRef<BiquadFilterNode | null>(null);
   const lowpassRef = useRef<BiquadFilterNode | null>(null);
   const voicePresenceRef = useRef<BiquadFilterNode | null>(null);
-  const compressorRef = useRef<DynamicsCompressorNode | null>(null);
 
   // Synchronized audio endpointing & sentence accumulation state
   const accumulatedUtteranceRef = useRef<string>('');
@@ -605,11 +742,6 @@ export const useRealtimeConversation = ({
       // ignore
     }
     try {
-      compressorRef.current?.disconnect();
-    } catch {
-      // ignore
-    }
-    try {
       processorRef.current?.disconnect();
     } catch {
       // ignore
@@ -635,7 +767,6 @@ export const useRealtimeConversation = ({
     highpassRef.current = null;
     lowpassRef.current = null;
     voicePresenceRef.current = null;
-    compressorRef.current = null;
     processorRef.current = null;
     sourceNodeRef.current = null;
     muteNodeRef.current = null;
@@ -702,7 +833,7 @@ export const useRealtimeConversation = ({
     if (!wantActiveRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
     if (!hasUnprocessedSpeechRef.current) return;
     if (isGeneratingResponseRef.current) return;
-    if (speechActiveRef.current || pendingTranscriptionIdsRef.current.size > 0) return;
+    if (speechActiveRef.current || pendingTranscriptionIdsRef.current.size > 0 || itemDeltasRef.current.size > 0) return;
 
     const sentenceToProcess = accumulatedUtteranceRef.current.trim();
 
@@ -765,6 +896,7 @@ export const useRealtimeConversation = ({
       isGeneratingResponseRef.current ||
       speechActiveRef.current ||
       pendingTranscriptionIdsRef.current.size > 0 ||
+      itemDeltasRef.current.size > 0 ||
       !hasUnprocessedSpeechRef.current
     ) {
       return;
@@ -783,11 +915,11 @@ export const useRealtimeConversation = ({
     }
 
     const waitMs = evaluateQuestionCompletionWaitMs(currentText);
-    setStatusText('Verifying question completion…');
+    setStatusText('Waiting for complete sentence…');
 
     endpointTimerRef.current = setTimeout(() => {
       endpointTimerRef.current = null;
-      if (speechActiveRef.current || pendingTranscriptionIdsRef.current.size > 0) {
+      if (speechActiveRef.current || pendingTranscriptionIdsRef.current.size > 0 || itemDeltasRef.current.size > 0) {
         console.log('🗣️ [Realtime Endpointing] Speaker resumed or transcription pending, continuing to listen.');
         return;
       }
@@ -799,17 +931,17 @@ export const useRealtimeConversation = ({
     (stream: MediaStream, captureContext: AudioContext, ws: WebSocket) => {
       const source = captureContext.createMediaStreamSource(stream);
 
-      // 1. High-pass filter to eliminate sub-audio rumble and hum below 85Hz
+      // 1. High-pass filter at 120Hz to eliminate 50/60Hz AC hum, fan rumble, and low-end Windows system noise
       const highpass = captureContext.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 85;
+      highpass.frequency.value = 120;
       highpass.Q.value = 0.707;
       highpassRef.current = highpass;
 
-      // 2. Low-pass filter to cut out high-frequency electrical hiss and artifacts above 7500Hz
+      // 2. Low-pass filter at 6500Hz to cut out high-frequency electrical hiss and static artifacts
       const lowpass = captureContext.createBiquadFilter();
       lowpass.type = 'lowpass';
-      lowpass.frequency.value = 7500;
+      lowpass.frequency.value = 6500;
       lowpass.Q.value = 0.707;
       lowpassRef.current = lowpass;
 
@@ -821,15 +953,6 @@ export const useRealtimeConversation = ({
       voicePresence.gain.value = 2.5;
       voicePresenceRef.current = voicePresence;
 
-      // 4. Gentle dynamics compressor to level softer remote speaker voices consistently
-      const compressor = captureContext.createDynamicsCompressor();
-      compressor.threshold.value = -28;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 3;
-      compressor.attack.value = 0.005;
-      compressor.release.value = 0.2;
-      compressorRef.current = compressor;
-
       const processor = captureContext.createScriptProcessor(PROCESSOR_BUFFER_SIZE, 1, 1);
       const mute = captureContext.createGain();
       mute.gain.value = 0;
@@ -838,72 +961,39 @@ export const useRealtimeConversation = ({
       processorRef.current = processor;
       muteNodeRef.current = mute;
 
-      // Audio processing graph (never routed to audible speakers to avoid feedback)
+      // Audio processing graph (no pre-gate compressor so quiet background noise is never boosted)
       source.connect(highpass);
       highpass.connect(lowpass);
       lowpass.connect(voicePresence);
-      voicePresence.connect(compressor);
-      compressor.connect(processor);
+      voicePresence.connect(processor);
       processor.connect(mute);
       mute.connect(captureContext.destination);
 
-      // Adaptive noise gate with hangover (~500ms) and smooth fade-out to preserve soft consonants & word endings
-      const HANGOVER_FRAMES = 6;
-      const MIN_GATE_RMS = 0.002;
-      let noiseFloor = 0.001;
+      // Time-based adaptive noise gate with 2-frame onset confirmation, ZCR speech validation, and primary-voice level tracking
+      const sampleRate = captureContext.sampleRate || SAMPLE_RATE;
+      const frameDurationMs = (PROCESSOR_BUFFER_SIZE / sampleRate) * 1000;
+      const HANGOVER_FRAMES = Math.max(8, Math.ceil(750 / frameDurationMs));
+      const ONSET_FRAMES_REQUIRED = 2;
+      const MIN_GATE_RMS = 0.0022;
+      // Normalize ZCR bounds for sample rate (typical human speech fundamental/formant crossings: ~100Hz–6000Hz)
+      const MIN_SPEECH_ZCR = 160 / sampleRate;
+      const MAX_SPEECH_ZCR = 12000 / sampleRate;
+      let noiseFloor = 0.0008;
+      let speechPeakRms = 0.015;
       let gateOpen = false;
       let hangoverRemaining = 0;
+      let onsetFrames = 0;
+      let preRollFrame: Float32Array | null = null;
       const targetSampleCount = Math.max(
         1,
-        Math.round(PROCESSOR_BUFFER_SIZE * (SAMPLE_RATE / (captureContext.sampleRate || SAMPLE_RATE)))
+        Math.round(PROCESSOR_BUFFER_SIZE * (SAMPLE_RATE / sampleRate))
       );
       const silentResampledBuffer = new Float32Array(targetSampleCount);
 
-      processor.onaudioprocess = (event) => {
-        if (!wantActiveRef.current) return;
-        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return;
-        if (captureContext.state !== 'running') {
-          void captureContext.resume();
-          return;
-        }
-
-        const channel = event.inputBuffer.getChannelData(0);
-
-        let sum = 0;
-        for (let i = 0; i < channel.length; i += 1) {
-          sum += channel[i] * channel[i];
-        }
-        const rms = Math.sqrt(sum / channel.length);
-
-        if (!gateOpen) {
-          noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.003) * 0.04;
-        }
-        const gateThreshold = Math.max(MIN_GATE_RMS, noiseFloor * 2.2);
-
-        let gatedChannel: Float32Array;
-        if (rms >= gateThreshold) {
-          gateOpen = true;
-          hangoverRemaining = HANGOVER_FRAMES;
-          gatedChannel = channel;
-        } else if (hangoverRemaining > 0) {
-          hangoverRemaining -= 1;
-          gatedChannel = channel;
-        } else if (gateOpen) {
-          // Smooth fade-out transition frame so gate closure never produces click artifacts
-          gateOpen = false;
-          const faded = new Float32Array(channel.length);
-          for (let i = 0; i < channel.length; i += 1) {
-            faded[i] = channel[i] * (1 - i / channel.length);
-          }
-          gatedChannel = faded;
-        } else {
-          gatedChannel = silentResampledBuffer;
-        }
-
-        const pcmInput =
-          gatedChannel === silentResampledBuffer
-            ? silentResampledBuffer
-            : resampleToTargetRate(gatedChannel, captureContext.sampleRate, SAMPLE_RATE);
+      const sendFrame = (frame: Float32Array, isSilent = false) => {
+        const pcmInput = isSilent
+          ? frame
+          : resampleToTargetRate(frame, captureContext.sampleRate, SAMPLE_RATE);
 
         audioChunkCountRef.current += 1;
 
@@ -916,6 +1006,82 @@ export const useRealtimeConversation = ({
           );
         } catch (err) {
           console.error('❌ Failed to append audio:', err);
+        }
+      };
+
+      processor.onaudioprocess = (event) => {
+        if (!wantActiveRef.current) return;
+        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return;
+        if (captureContext.state !== 'running') {
+          void captureContext.resume();
+          return;
+        }
+
+        const channel = event.inputBuffer.getChannelData(0);
+
+        let sum = 0;
+        let zeroCrossings = 0;
+        let prevSample = channel[0] || 0;
+        for (let i = 0; i < channel.length; i += 1) {
+          const sample = channel[i];
+          sum += sample * sample;
+          if ((sample >= 0) !== (prevSample >= 0)) {
+            zeroCrossings += 1;
+          }
+          prevSample = sample;
+        }
+        const rms = Math.sqrt(sum / channel.length);
+        const zcr = zeroCrossings / channel.length;
+        const isSpeechLikeSignal = zcr >= MIN_SPEECH_ZCR && zcr <= MAX_SPEECH_ZCR;
+
+        if (!gateOpen) {
+          noiseFloor = noiseFloor * 0.95 + Math.min(rms, 0.004) * 0.05;
+          speechPeakRms = Math.max(0.012, speechPeakRms * 0.994);
+        }
+        const primaryVoiceFloor = Math.min(0.012, speechPeakRms * 0.16);
+        const gateThreshold = Math.max(MIN_GATE_RMS, noiseFloor * 2.2, primaryVoiceFloor);
+
+        if (rms >= gateThreshold && isSpeechLikeSignal) {
+          if (gateOpen) {
+            speechPeakRms = Math.max(rms, speechPeakRms * 0.985 + rms * 0.015);
+            hangoverRemaining = HANGOVER_FRAMES;
+            sendFrame(channel);
+          } else {
+            onsetFrames += 1;
+            if (onsetFrames >= ONSET_FRAMES_REQUIRED) {
+              gateOpen = true;
+              speechPeakRms = Math.max(rms, speechPeakRms * 0.985 + rms * 0.015);
+              hangoverRemaining = HANGOVER_FRAMES;
+              onsetFrames = 0;
+              if (preRollFrame) {
+                sendFrame(preRollFrame);
+                preRollFrame = null;
+              }
+              sendFrame(channel);
+            } else {
+              preRollFrame = new Float32Array(channel);
+              sendFrame(silentResampledBuffer, true);
+            }
+          }
+          return;
+        }
+
+        onsetFrames = 0;
+        preRollFrame = null;
+
+        if (gateOpen && hangoverRemaining > 0) {
+          hangoverRemaining -= 1;
+          sendFrame(channel);
+        } else if (gateOpen) {
+          // Smooth fade-out transition frame so gate closure never produces click artifacts
+          gateOpen = false;
+          const faded = new Float32Array(channel.length);
+          for (let i = 0; i < channel.length; i += 1) {
+            faded[i] = channel[i] * (1 - i / channel.length);
+          }
+          sendFrame(faded);
+        } else {
+          sendFrame(silentResampledBuffer, true);
         }
       };
 
@@ -1206,6 +1372,10 @@ export const useRealtimeConversation = ({
                   setStatusText('Listening to primary speaker…');
                 }
               } else {
+                if (!accumulatedUtteranceRef.current.trim()) {
+                  hasUnprocessedSpeechRef.current = false;
+                  userUiFlushedForTurnRef.current = false;
+                }
                 setStatusText('Listening for primary speaker voice…');
               }
               break;
