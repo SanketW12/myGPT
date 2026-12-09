@@ -541,14 +541,27 @@ const isDuplicateRecentUtterance = (
   candidate: string,
   lastSubmitted: { text: string; timestamp: number } | null
 ): boolean => {
-  if (!lastSubmitted || Date.now() - lastSubmitted.timestamp > 15000) {
+  if (!lastSubmitted || Date.now() - lastSubmitted.timestamp > 30000) {
     return false;
   }
   const normCandidate = normalizeUtteranceForDedup(candidate);
   const normPrev = normalizeUtteranceForDedup(lastSubmitted.text);
   if (!normCandidate || !normPrev) return false;
   if (normCandidate === normPrev) return true;
-  if (normPrev.length >= 12 && normPrev.includes(normCandidate)) return true;
+  if (normPrev.length >= 10 && normPrev.includes(normCandidate)) return true;
+
+  // Token-overlap guard: catch near-identical repeats or echoed fragments of the just-answered question
+  const candWords = normCandidate.split(' ').filter((w) => w.length > 2);
+  const prevWords = new Set(normPrev.split(' ').filter((w) => w.length > 2));
+  if (candWords.length >= 3 && prevWords.size >= 3 && Math.abs(candWords.length - prevWords.size) <= 3) {
+    let overlap = 0;
+    for (const w of candWords) {
+      if (prevWords.has(w)) overlap += 1;
+    }
+    if (overlap / Math.max(candWords.length, prevWords.size) >= 0.75) {
+      return true;
+    }
+  }
   return false;
 };
 
@@ -563,13 +576,13 @@ const buildRealtimeInstructions = (instructions: string) => {
 - STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okk", "Okay", "Hmm", "What?", "Wait what?", "Sorry?", "Pardon?", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
 - Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
-- Always cover both React.js and React Native wherever the concept is applicable, and follow the mandatory 4-part response structure: 1. Direct Answer, 2. React.js Implementation, 3. React Native Implementation, and 4. Key Differences (do NOT include a Best Practices section unless explicitly asked).`;
+- Always cover both React.js and React Native wherever the concept is applicable, and follow the mandatory 4-part response structure: 1. Direct Answer, 2. React.js, 3. React Native, and 4. Key Differences. Do NOT include examples, code snippets, or a Best Practices section unless the interviewer explicitly asks for code or an example.`;
 };
 
 /**
  * Configure Realtime session:
- * - far_field noise reduction suppresses background noise, fan hum, room reverb, and non-speech Windows audio.
- * - Server VAD with threshold 0.48 and 1500ms silence duration keeps complete multi-clause questions together on Windows/macOS.
+ * - near_field noise reduction preserves clean digital system loopback vocal audio without clipping softer voices on Windows.
+ * - Server VAD with threshold 0.45 and 1800ms silence duration keeps complete multi-clause questions together on Windows/macOS.
  * - create_response: false -> Client-side question completion engine triggers response.create ONLY ONCE after the complete question finishes.
  * - interrupt_response: false -> Prevents premature interruption.
  */
@@ -587,7 +600,7 @@ const buildGaSessionUpdate = (instructions: string) => ({
           rate: SAMPLE_RATE
         },
         noise_reduction: {
-          type: 'far_field'
+          type: 'near_field'
         },
         transcription: {
           model: 'gpt-4o-mini-transcribe',
@@ -595,9 +608,9 @@ const buildGaSessionUpdate = (instructions: string) => ({
         },
         turn_detection: {
           type: 'server_vad',
-          threshold: 0.48,
+          threshold: 0.45,
           prefix_padding_ms: 400,
-          silence_duration_ms: 1500,
+          silence_duration_ms: 1800,
           create_response: false,
           interrupt_response: false
         }
@@ -913,6 +926,8 @@ export const useRealtimeConversation = ({
     onSpeechStoppedRef.current?.();
 
     try {
+      // Clear any uncommitted trailing silence/audio buffer before requesting the single response
+      ws.send(JSON.stringify({ type: 'input_audio_buffer.clear' }));
       ws.send(
         JSON.stringify({
           type: 'response.create',
@@ -1018,16 +1033,13 @@ export const useRealtimeConversation = ({
       processor.connect(mute);
       mute.connect(captureContext.destination);
 
-      // Time-based adaptive noise gate with 2-frame onset confirmation and ZCR speech validation (consistent across 24kHz & 48kHz Windows WASAPI)
+      // Time-based adaptive noise gate with 2-frame onset confirmation and 1000ms hangover (consistent across 24kHz & 48kHz Windows WASAPI)
       const sampleRate = captureContext.sampleRate || SAMPLE_RATE;
       const frameDurationMs = (PROCESSOR_BUFFER_SIZE / sampleRate) * 1000;
-      const HANGOVER_FRAMES = Math.max(10, Math.ceil(850 / frameDurationMs));
+      const HANGOVER_FRAMES = Math.max(12, Math.ceil(1000 / frameDurationMs));
       const ONSET_FRAMES_REQUIRED = 2;
-      const MIN_GATE_RMS = 0.0018;
-      // Normalize ZCR bounds for sample rate (broad speech vocal range ~100Hz–7000Hz)
-      const MIN_SPEECH_ZCR = 100 / sampleRate;
-      const MAX_SPEECH_ZCR = 14000 / sampleRate;
-      let noiseFloor = 0.0007;
+      const MIN_GATE_RMS = 0.0009;
+      let noiseFloor = 0.0005;
       let gateOpen = false;
       let hangoverRemaining = 0;
       let onsetFrames = 0;
@@ -1068,26 +1080,18 @@ export const useRealtimeConversation = ({
         const channel = event.inputBuffer.getChannelData(0);
 
         let sum = 0;
-        let zeroCrossings = 0;
-        let prevSample = channel[0] || 0;
         for (let i = 0; i < channel.length; i += 1) {
           const sample = channel[i];
           sum += sample * sample;
-          if ((sample >= 0) !== (prevSample >= 0)) {
-            zeroCrossings += 1;
-          }
-          prevSample = sample;
         }
         const rms = Math.sqrt(sum / channel.length);
-        const zcr = zeroCrossings / channel.length;
-        const isSpeechLikeSignal = zcr >= MIN_SPEECH_ZCR && zcr <= MAX_SPEECH_ZCR;
 
         if (!gateOpen) {
-          noiseFloor = noiseFloor * 0.95 + Math.min(rms, 0.0035) * 0.05;
+          noiseFloor = noiseFloor * 0.95 + Math.min(rms, 0.002) * 0.05;
         }
-        const gateThreshold = Math.max(MIN_GATE_RMS, noiseFloor * 2.0);
+        const gateThreshold = Math.max(MIN_GATE_RMS, noiseFloor * 1.8);
 
-        if (rms >= gateThreshold && isSpeechLikeSignal) {
+        if (rms >= gateThreshold) {
           if (gateOpen) {
             hangoverRemaining = HANGOVER_FRAMES;
             sendFrame(channel);
@@ -1159,7 +1163,9 @@ export const useRealtimeConversation = ({
     let captureContext: AudioContext | null = null;
 
     try {
-      captureContext = new AudioContext({ sampleRate: SAMPLE_RATE });
+      // Use native hardware sample rate (e.g. 48kHz on Windows WASAPI) to avoid Chromium resampling underruns;
+      // resampleToTargetRate cleanly converts to 24kHz before sending to the Realtime API.
+      captureContext = new AudioContext();
       audioContextRef.current = captureContext;
       await captureContext.resume();
 

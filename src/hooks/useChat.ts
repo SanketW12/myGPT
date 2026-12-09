@@ -71,7 +71,7 @@ export const useChat = () => {
 
         const promptText =
           userText ||
-          'This is a technical development problem or code question. Provide the solution from the perspective of an experienced React.js and React Native Developer, covering both React.js and React Native (wherever applicable) in the mandatory 4-part format (Direct Answer, React.js Implementation, React Native Implementation, Key Differences). Do NOT include a Best Practices section unless explicitly asked. Do NOT go outside the context provided in the image.';
+          'This is a technical development problem or code question. Provide the solution from the perspective of an experienced React.js and React Native Developer, covering both React.js and React Native (wherever applicable) in the mandatory 4-part format (Direct Answer, React.js, React Native, Key Differences). Do NOT include unsolicited examples, code snippets, or a Best Practices section unless explicitly asked. Do NOT go outside the context provided in the image.';
 
         const contentPayload: any[] = [
           {
