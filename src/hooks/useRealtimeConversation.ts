@@ -530,6 +530,21 @@ const evaluateQuestionCompletionWaitMs = (text: string): number => {
   return 2400;
 };
 
+const isSubstantiveQuestionOrPrompt = (text: string): boolean => {
+  if (!isMeaningfulPrimarySpeech(text)) return false;
+  const clean = text.trim();
+  const tokens = clean
+    .split(/\s+/)
+    .map((w) => w.toLowerCase().replace(/^[^\w-]+|[^\w-]+$/g, ''))
+    .filter(Boolean);
+
+  if (tokens.length >= 4) return true;
+  if (clean.endsWith('?') && tokens.length >= 2) return true;
+  if (QUESTION_OR_COMMAND_STARTER_REGEX.test(clean) && tokens.length >= 2) return true;
+  if (tokens.some((t) => TECHNICAL_QUERY_KEYWORDS.has(t))) return true;
+  return false;
+};
+
 const normalizeUtteranceForDedup = (text: string): string =>
   text
     .toLowerCase()
@@ -548,21 +563,41 @@ const isDuplicateRecentUtterance = (
   const normPrev = normalizeUtteranceForDedup(lastSubmitted.text);
   if (!normCandidate || !normPrev) return false;
   if (normCandidate === normPrev) return true;
-  if (normPrev.length >= 10 && normPrev.includes(normCandidate)) return true;
+  if (normPrev.length >= 8 && normPrev.includes(normCandidate)) return true;
+  if (normCandidate.length >= 8 && normCandidate.includes(normPrev)) {
+    const extraWords = normCandidate.split(' ').length - normPrev.split(' ').length;
+    if (extraWords <= 3) return true;
+  }
 
   // Token-overlap guard: catch near-identical repeats or echoed fragments of the just-answered question
   const candWords = normCandidate.split(' ').filter((w) => w.length > 2);
   const prevWords = new Set(normPrev.split(' ').filter((w) => w.length > 2));
-  if (candWords.length >= 3 && prevWords.size >= 3 && Math.abs(candWords.length - prevWords.size) <= 3) {
+  if (candWords.length >= 2 && prevWords.size >= 2) {
     let overlap = 0;
     for (const w of candWords) {
       if (prevWords.has(w)) overlap += 1;
     }
-    if (overlap / Math.max(candWords.length, prevWords.size) >= 0.75) {
+    if (overlap / Math.max(candWords.length, prevWords.size) >= 0.7) {
       return true;
     }
   }
   return false;
+};
+
+const appendUniqueTranscript = (existing: string, incoming: string): string => {
+  const prev = existing.trim();
+  const next = incoming.trim();
+  if (!prev) return next;
+  if (!next) return prev;
+
+  const normPrev = normalizeUtteranceForDedup(prev);
+  const normNext = normalizeUtteranceForDedup(next);
+  if (!normNext) return prev;
+  if (normPrev === normNext) return prev;
+  if (normNext.length >= 8 && (normPrev.endsWith(normNext) || normPrev.includes(normNext))) {
+    return prev;
+  }
+  return `${prev} ${next}`;
 };
 
 // Build instructions for live voice listening focusing exclusively on the interviewer's system audio
@@ -610,7 +645,7 @@ const buildGaSessionUpdate = (instructions: string) => ({
           type: 'server_vad',
           threshold: 0.45,
           prefix_padding_ms: 400,
-          silence_duration_ms: 1800,
+          silence_duration_ms: 2000,
           create_response: false,
           interrupt_response: false
         }
@@ -888,8 +923,8 @@ export const useRealtimeConversation = ({
 
     const sentenceToProcess = accumulatedUtteranceRef.current.trim();
 
-    if (!isMeaningfulPrimarySpeech(sentenceToProcess)) {
-      console.log('🔇 [Realtime Filter] Ignored non-meaningful speech / isolated filler:', sentenceToProcess);
+    if (!isSubstantiveQuestionOrPrompt(sentenceToProcess)) {
+      console.log('🔇 [Realtime Filter] Ignored non-meaningful speech / short fragment:', sentenceToProcess);
       accumulatedUtteranceRef.current = '';
       itemDeltasRef.current.clear();
       userUiFlushedForTurnRef.current = false;
@@ -968,8 +1003,8 @@ export const useRealtimeConversation = ({
     }
 
     const currentText = accumulatedUtteranceRef.current.trim();
-    if (!isMeaningfulPrimarySpeech(currentText)) {
-      console.log('🔇 [Realtime Endpointing] Discarding non-meaningful speech:', currentText);
+    if (!isSubstantiveQuestionOrPrompt(currentText)) {
+      console.log('🔇 [Realtime Endpointing] Discarding non-meaningful speech / short fragment:', currentText);
       accumulatedUtteranceRef.current = '';
       itemDeltasRef.current.clear();
       userUiFlushedForTurnRef.current = false;
@@ -1282,13 +1317,14 @@ export const useRealtimeConversation = ({
                   endpointTimerRef.current = null;
                 }
 
-                // Buffer initial deltas until meaningful speech is confirmed so fillers ("OK", "Hmm") never leak into UI
+                // Buffer initial deltas until meaningful speech is confirmed so fillers ("OK", "Hmm") or echoes never leak into UI
                 if (!isGeneratingResponseRef.current) {
-                  const preview = accumulatedUtteranceRef.current
-                    ? `${accumulatedUtteranceRef.current} ${nextItemDelta.trim()}`
-                    : nextItemDelta.trim();
+                  const preview = appendUniqueTranscript(accumulatedUtteranceRef.current, nextItemDelta.trim());
 
-                  if (userUiFlushedForTurnRef.current || isMeaningfulPrimarySpeech(preview)) {
+                  if (
+                    (userUiFlushedForTurnRef.current || isMeaningfulPrimarySpeech(preview)) &&
+                    !isDuplicateRecentUtterance(preview, lastSubmittedUtteranceRef.current)
+                  ) {
                     userUiFlushedForTurnRef.current = true;
                     onUserTranscriptRef.current(preview);
                   }
@@ -1299,15 +1335,22 @@ export const useRealtimeConversation = ({
 
             case 'conversation.item.input_audio_transcription.completed':
             case 'conversation.item.input_audio_transcription.done': {
-              const itemId = (msg.item_id as string) || '__default__';
+              const itemId =
+                (msg.item_id as string) || `__anon_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
               pendingTranscriptionIdsRef.current.delete(itemId);
               itemDeltasRef.current.delete(itemId);
 
               const transcript = msg.transcript?.trim();
               if (transcript) {
-                if (!isMeaningfulPrimarySpeech(transcript)) {
-                  console.log('🔇 [Realtime Filter] Discarding isolated filler/noise transcript:', transcript);
-                  // Remove discarded filler audio item from server conversation so it never pollutes context
+                const isDuplicateOfLast = isDuplicateRecentUtterance(transcript, lastSubmittedUtteranceRef.current);
+                if (!isMeaningfulPrimarySpeech(transcript) || isDuplicateOfLast) {
+                  console.log(
+                    isDuplicateOfLast
+                      ? '🔇 [Realtime Dedup] Discarding duplicate/echoed transcript item:'
+                      : '🔇 [Realtime Filter] Discarding isolated filler/noise transcript:',
+                    transcript
+                  );
+                  // Remove discarded filler/duplicate audio item from server conversation so it never pollutes context
                   if (msg.item_id && ws.readyState === WebSocket.OPEN) {
                     try {
                       ws.send(JSON.stringify({ type: 'conversation.item.delete', item_id: msg.item_id }));
@@ -1339,9 +1382,10 @@ export const useRealtimeConversation = ({
                 hasUnprocessedSpeechRef.current = true;
                 if (!processedItemIdsRef.current.has(itemId)) {
                   processedItemIdsRef.current.add(itemId);
-                  accumulatedUtteranceRef.current = accumulatedUtteranceRef.current
-                    ? `${accumulatedUtteranceRef.current} ${transcript}`
-                    : transcript;
+                  accumulatedUtteranceRef.current = appendUniqueTranscript(
+                    accumulatedUtteranceRef.current,
+                    transcript
+                  );
                 }
 
                 if (!isGeneratingResponseRef.current && isMeaningfulPrimarySpeech(accumulatedUtteranceRef.current)) {
@@ -1452,7 +1496,11 @@ export const useRealtimeConversation = ({
               loadingIndicatorActiveRef.current = false;
               onAssistantTurnEndRef.current?.();
 
-              if (hasUnprocessedSpeechRef.current && isMeaningfulPrimarySpeech(accumulatedUtteranceRef.current)) {
+              if (
+                hasUnprocessedSpeechRef.current &&
+                isSubstantiveQuestionOrPrompt(accumulatedUtteranceRef.current) &&
+                !isDuplicateRecentUtterance(accumulatedUtteranceRef.current, lastSubmittedUtteranceRef.current)
+              ) {
                 userUiFlushedForTurnRef.current = true;
                 onUserTranscriptRef.current(accumulatedUtteranceRef.current);
                 if (!speechActiveRef.current && pendingTranscriptionIdsRef.current.size === 0) {
@@ -1461,10 +1509,9 @@ export const useRealtimeConversation = ({
                   setStatusText('Listening to primary speaker…');
                 }
               } else {
-                if (!accumulatedUtteranceRef.current.trim()) {
-                  hasUnprocessedSpeechRef.current = false;
-                  userUiFlushedForTurnRef.current = false;
-                }
+                accumulatedUtteranceRef.current = '';
+                hasUnprocessedSpeechRef.current = false;
+                userUiFlushedForTurnRef.current = false;
                 setStatusText('Listening for primary speaker voice…');
               }
               break;
