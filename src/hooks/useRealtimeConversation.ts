@@ -486,11 +486,11 @@ const isMeaningfulPrimarySpeech = (text: string): boolean => {
  */
 const evaluateQuestionCompletionWaitMs = (text: string): number => {
   const clean = text.trim();
-  if (!clean) return 2000;
+  if (!clean) return 2400;
 
   // Trailing comma, semicolon, colon, dash, or ellipsis strongly indicates continuation
   if (/[,;:\-—]$|\.\.\.$/.test(clean)) {
-    return 2600;
+    return 3000;
   }
 
   const words = clean.split(/\s+/).filter(Boolean);
@@ -498,36 +498,58 @@ const evaluateQuestionCompletionWaitMs = (text: string): number => {
 
   // If sentence ends on a dangling conjunction/preposition/auxiliary/article/prompt verb, wait patiently for continuation
   if (INCOMPLETE_TRAILING_WORDS.has(lastWord)) {
-    return 2600;
+    return 3000;
   }
 
   // Scenario/setup starter without a question asked yet (e.g., "Suppose you have a React app...")
   if (SETUP_CLAUSE_STARTER_REGEX.test(clean) && !clean.endsWith('?') && !EMBEDDED_QUESTION_REGEX.test(clean)) {
-    return 2600;
+    return 3000;
   }
 
   // Short fragments without question mark are very likely mid-thought
-  if (words.length <= 4 && !clean.endsWith('?')) {
-    return 2400;
+  if (words.length <= 5 && !clean.endsWith('?')) {
+    return 2800;
   }
 
-  // Very short question ending with '?' (wait slightly longer in case they add a qualifier clause)
-  if (clean.endsWith('?') && words.length <= 4) {
-    return 1200;
+  // Very short question ending with '?' (wait in case they add a follow-up qualifier)
+  if (clean.endsWith('?') && words.length <= 5) {
+    return 1800;
   }
 
-  // Complete question ending with '?' (wait 850ms on top of 1200ms VAD silence so follow-up clauses stay attached)
+  // Complete question ending with '?' (1500ms on top of 1500ms VAD silence = ~3.0s total silence)
   if (clean.endsWith('?')) {
-    return 850;
+    return 1500;
   }
 
   // Clear question/command starter without trailing '?'
-  if (QUESTION_OR_COMMAND_STARTER_REGEX.test(clean) && words.length >= 5) {
-    return 1150;
+  if (QUESTION_OR_COMMAND_STARTER_REGEX.test(clean) && words.length >= 6) {
+    return 1800;
   }
 
-  // Declarative context statement: wait patiently for the interviewer to ask the actual question
-  return 2000;
+  // Declarative context statement: wait patiently for the interviewer to finish their full scenario/question
+  return 2400;
+};
+
+const normalizeUtteranceForDedup = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const isDuplicateRecentUtterance = (
+  candidate: string,
+  lastSubmitted: { text: string; timestamp: number } | null
+): boolean => {
+  if (!lastSubmitted || Date.now() - lastSubmitted.timestamp > 15000) {
+    return false;
+  }
+  const normCandidate = normalizeUtteranceForDedup(candidate);
+  const normPrev = normalizeUtteranceForDedup(lastSubmitted.text);
+  if (!normCandidate || !normPrev) return false;
+  if (normCandidate === normPrev) return true;
+  if (normPrev.length >= 12 && normPrev.includes(normCandidate)) return true;
+  return false;
 };
 
 // Build instructions for live voice listening focusing exclusively on the interviewer's system audio
@@ -546,9 +568,9 @@ const buildRealtimeInstructions = (instructions: string) => {
 
 /**
  * Configure Realtime session:
- * - far_field noise reduction aggressively suppresses background noise, fan hum, room reverb, and non-speech Windows audio.
- * - Server VAD with balanced threshold (0.52) and 1200ms silence duration avoids unnecessary background triggers while keeping complete sentences together.
- * - create_response: false -> Client-side question completion engine triggers response.create only after the complete question finishes.
+ * - far_field noise reduction suppresses background noise, fan hum, room reverb, and non-speech Windows audio.
+ * - Server VAD with threshold 0.48 and 1500ms silence duration keeps complete multi-clause questions together on Windows/macOS.
+ * - create_response: false -> Client-side question completion engine triggers response.create ONLY ONCE after the complete question finishes.
  * - interrupt_response: false -> Prevents premature interruption.
  */
 const buildGaSessionUpdate = (instructions: string) => ({
@@ -573,9 +595,9 @@ const buildGaSessionUpdate = (instructions: string) => ({
         },
         turn_detection: {
           type: 'server_vad',
-          threshold: 0.52,
+          threshold: 0.48,
           prefix_padding_ms: 400,
-          silence_duration_ms: 1200,
+          silence_duration_ms: 1500,
           create_response: false,
           interrupt_response: false
         }
@@ -688,9 +710,13 @@ export const useRealtimeConversation = ({
   const userUiFlushedForTurnRef = useRef<boolean>(false);
   const hasUnprocessedSpeechRef = useRef<boolean>(false);
   const isGeneratingResponseRef = useRef<boolean>(false);
+  const awaitingResponseCreatedRef = useRef<boolean>(false);
   const speechActiveRef = useRef<boolean>(false);
   const loadingIndicatorActiveRef = useRef<boolean>(false);
   const endpointTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioPipelineAttachedRef = useRef<boolean>(false);
+  const lastSubmittedUtteranceRef = useRef<{ text: string; timestamp: number } | null>(null);
 
   const wantActiveRef = useRef(false);
   const intentionalCloseRef = useRef(false);
@@ -787,6 +813,10 @@ export const useRealtimeConversation = ({
       clearTimeout(endpointTimerRef.current);
       endpointTimerRef.current = null;
     }
+    if (sessionFallbackTimerRef.current) {
+      clearTimeout(sessionFallbackTimerRef.current);
+      sessionFallbackTimerRef.current = null;
+    }
 
     const hadPendingAssistantTurn = isGeneratingResponseRef.current || loadingIndicatorActiveRef.current;
     accumulatedUtteranceRef.current = '';
@@ -796,8 +826,11 @@ export const useRealtimeConversation = ({
     userUiFlushedForTurnRef.current = false;
     hasUnprocessedSpeechRef.current = false;
     isGeneratingResponseRef.current = false;
+    awaitingResponseCreatedRef.current = false;
     speechActiveRef.current = false;
     loadingIndicatorActiveRef.current = false;
+    audioPipelineAttachedRef.current = false;
+    lastSubmittedUtteranceRef.current = null;
 
     if (hadPendingAssistantTurn) {
       onAssistantTurnEndRef.current?.();
@@ -832,15 +865,19 @@ export const useRealtimeConversation = ({
     const ws = wsRef.current;
     if (!wantActiveRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
     if (!hasUnprocessedSpeechRef.current) return;
-    if (isGeneratingResponseRef.current) return;
+    if (isGeneratingResponseRef.current || awaitingResponseCreatedRef.current) return;
     if (speechActiveRef.current || pendingTranscriptionIdsRef.current.size > 0 || itemDeltasRef.current.size > 0) return;
+
+    if (endpointTimerRef.current) {
+      clearTimeout(endpointTimerRef.current);
+      endpointTimerRef.current = null;
+    }
 
     const sentenceToProcess = accumulatedUtteranceRef.current.trim();
 
     if (!isMeaningfulPrimarySpeech(sentenceToProcess)) {
       console.log('🔇 [Realtime Filter] Ignored non-meaningful speech / isolated filler:', sentenceToProcess);
       accumulatedUtteranceRef.current = '';
-      processedItemIdsRef.current.clear();
       itemDeltasRef.current.clear();
       userUiFlushedForTurnRef.current = false;
       hasUnprocessedSpeechRef.current = false;
@@ -848,16 +885,27 @@ export const useRealtimeConversation = ({
       return;
     }
 
-    console.log('🚀 [Realtime Endpointing] Complete question captured, triggering response:', sentenceToProcess);
+    if (isDuplicateRecentUtterance(sentenceToProcess, lastSubmittedUtteranceRef.current)) {
+      console.log('🔇 [Realtime Dedup] Ignored duplicate/echo utterance:', sentenceToProcess);
+      accumulatedUtteranceRef.current = '';
+      itemDeltasRef.current.clear();
+      userUiFlushedForTurnRef.current = false;
+      hasUnprocessedSpeechRef.current = false;
+      setStatusText('Listening for primary speaker voice…');
+      return;
+    }
+
+    console.log('🚀 [Realtime Endpointing] Complete question captured, triggering single response:', sentenceToProcess);
 
     // Ensure the complete question text is synchronized to the chat UI before response begins
     onUserTranscriptRef.current(sentenceToProcess);
+    lastSubmittedUtteranceRef.current = { text: sentenceToProcess, timestamp: Date.now() };
 
     isGeneratingResponseRef.current = true;
+    awaitingResponseCreatedRef.current = true;
     loadingIndicatorActiveRef.current = true;
     hasUnprocessedSpeechRef.current = false;
     accumulatedUtteranceRef.current = '';
-    processedItemIdsRef.current.clear();
     itemDeltasRef.current.clear();
     userUiFlushedForTurnRef.current = false;
 
@@ -876,6 +924,7 @@ export const useRealtimeConversation = ({
     } catch (err) {
       console.error('❌ response.create failed:', err);
       isGeneratingResponseRef.current = false;
+      awaitingResponseCreatedRef.current = false;
       loadingIndicatorActiveRef.current = false;
       onAssistantTurnEndRef.current?.();
       setStatusText('Listening for primary speaker voice…');
@@ -894,6 +943,7 @@ export const useRealtimeConversation = ({
 
     if (
       isGeneratingResponseRef.current ||
+      awaitingResponseCreatedRef.current ||
       speechActiveRef.current ||
       pendingTranscriptionIdsRef.current.size > 0 ||
       itemDeltasRef.current.size > 0 ||
@@ -906,7 +956,6 @@ export const useRealtimeConversation = ({
     if (!isMeaningfulPrimarySpeech(currentText)) {
       console.log('🔇 [Realtime Endpointing] Discarding non-meaningful speech:', currentText);
       accumulatedUtteranceRef.current = '';
-      processedItemIdsRef.current.clear();
       itemDeltasRef.current.clear();
       userUiFlushedForTurnRef.current = false;
       hasUnprocessedSpeechRef.current = false;
@@ -969,17 +1018,16 @@ export const useRealtimeConversation = ({
       processor.connect(mute);
       mute.connect(captureContext.destination);
 
-      // Time-based adaptive noise gate with 2-frame onset confirmation, ZCR speech validation, and primary-voice level tracking
+      // Time-based adaptive noise gate with 2-frame onset confirmation and ZCR speech validation (consistent across 24kHz & 48kHz Windows WASAPI)
       const sampleRate = captureContext.sampleRate || SAMPLE_RATE;
       const frameDurationMs = (PROCESSOR_BUFFER_SIZE / sampleRate) * 1000;
-      const HANGOVER_FRAMES = Math.max(8, Math.ceil(750 / frameDurationMs));
+      const HANGOVER_FRAMES = Math.max(10, Math.ceil(850 / frameDurationMs));
       const ONSET_FRAMES_REQUIRED = 2;
-      const MIN_GATE_RMS = 0.0022;
-      // Normalize ZCR bounds for sample rate (typical human speech fundamental/formant crossings: ~100Hz–6000Hz)
-      const MIN_SPEECH_ZCR = 160 / sampleRate;
-      const MAX_SPEECH_ZCR = 12000 / sampleRate;
-      let noiseFloor = 0.0008;
-      let speechPeakRms = 0.015;
+      const MIN_GATE_RMS = 0.0018;
+      // Normalize ZCR bounds for sample rate (broad speech vocal range ~100Hz–7000Hz)
+      const MIN_SPEECH_ZCR = 100 / sampleRate;
+      const MAX_SPEECH_ZCR = 14000 / sampleRate;
+      let noiseFloor = 0.0007;
       let gateOpen = false;
       let hangoverRemaining = 0;
       let onsetFrames = 0;
@@ -1035,22 +1083,18 @@ export const useRealtimeConversation = ({
         const isSpeechLikeSignal = zcr >= MIN_SPEECH_ZCR && zcr <= MAX_SPEECH_ZCR;
 
         if (!gateOpen) {
-          noiseFloor = noiseFloor * 0.95 + Math.min(rms, 0.004) * 0.05;
-          speechPeakRms = Math.max(0.012, speechPeakRms * 0.994);
+          noiseFloor = noiseFloor * 0.95 + Math.min(rms, 0.0035) * 0.05;
         }
-        const primaryVoiceFloor = Math.min(0.012, speechPeakRms * 0.16);
-        const gateThreshold = Math.max(MIN_GATE_RMS, noiseFloor * 2.2, primaryVoiceFloor);
+        const gateThreshold = Math.max(MIN_GATE_RMS, noiseFloor * 2.0);
 
         if (rms >= gateThreshold && isSpeechLikeSignal) {
           if (gateOpen) {
-            speechPeakRms = Math.max(rms, speechPeakRms * 0.985 + rms * 0.015);
             hangoverRemaining = HANGOVER_FRAMES;
             sendFrame(channel);
           } else {
             onsetFrames += 1;
             if (onsetFrames >= ONSET_FRAMES_REQUIRED) {
               gateOpen = true;
-              speechPeakRms = Math.max(rms, speechPeakRms * 0.985 + rms * 0.015);
               hangoverRemaining = HANGOVER_FRAMES;
               onsetFrames = 0;
               if (preRollFrame) {
@@ -1149,17 +1193,32 @@ export const useRealtimeConversation = ({
       ]);
       wsRef.current = ws;
 
+      const startAudioPipelineOnce = () => {
+        if (audioPipelineAttachedRef.current) return;
+        if (!wantActiveRef.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return;
+        if (!captureContext || !stream) return;
+        audioPipelineAttachedRef.current = true;
+        if (sessionFallbackTimerRef.current) {
+          clearTimeout(sessionFallbackTimerRef.current);
+          sessionFallbackTimerRef.current = null;
+        }
+        attachPrimaryAudioPipeline(stream, captureContext, ws);
+      };
+
       ws.onopen = () => {
         if (!wantActiveRef.current || !captureContext || !stream) return;
 
-        console.log('✅ Realtime WS connected (system output loopback active)');
+        console.log('✅ Realtime WS connected, configuring session before streaming audio...');
         setIsActive(true);
         setIsListening(true);
         setStatusText('Listening for primary speaker voice…');
         startingRef.current = false;
 
-        attachPrimaryAudioPipeline(stream, captureContext, ws);
+        // Send session.update FIRST so create_response: false is active before any audio arrives
         ws.send(JSON.stringify(buildGaSessionUpdate(instructionsRef.current)));
+        sessionFallbackTimerRef.current = setTimeout(() => {
+          startAudioPipelineOnce();
+        }, 1500);
       };
 
       ws.onmessage = (event) => {
@@ -1168,8 +1227,12 @@ export const useRealtimeConversation = ({
 
           switch (msg.type) {
             case 'session.created':
+              console.log('📡 session.created');
+              break;
+
             case 'session.updated':
-              console.log('📡', msg.type);
+              console.log('📡 session.updated (create_response: false confirmed)');
+              startAudioPipelineOnce();
               break;
 
             case 'input_audio_buffer.speech_started': {
@@ -1343,6 +1406,19 @@ export const useRealtimeConversation = ({
             }
 
             case 'response.created':
+              // Reject any unexpected server-auto-created response that we didn't trigger after sentence completion
+              if (!awaitingResponseCreatedRef.current) {
+                console.warn('🛑 [Realtime] Cancelling unrequested server response:', msg.response?.id);
+                if (msg.response?.id && ws.readyState === WebSocket.OPEN) {
+                  try {
+                    ws.send(JSON.stringify({ type: 'response.cancel', response_id: msg.response.id }));
+                  } catch {
+                    // ignore
+                  }
+                }
+                break;
+              }
+              awaitingResponseCreatedRef.current = false;
               isGeneratingResponseRef.current = true;
               loadingIndicatorActiveRef.current = true;
               setStatusText('Thinking & Generating…');
@@ -1350,6 +1426,9 @@ export const useRealtimeConversation = ({
               break;
 
             case 'response.output_text.delta':
+              if (!isGeneratingResponseRef.current) {
+                break;
+              }
               if (msg.delta) {
                 loadingIndicatorActiveRef.current = false;
                 onAssistantDeltaRef.current(msg.delta);
@@ -1358,7 +1437,11 @@ export const useRealtimeConversation = ({
 
             case 'response.done':
             case 'response.cancelled':
+              if (!isGeneratingResponseRef.current && !awaitingResponseCreatedRef.current) {
+                break;
+              }
               console.log('✅ [Realtime] Response finished');
+              awaitingResponseCreatedRef.current = false;
               isGeneratingResponseRef.current = false;
               loadingIndicatorActiveRef.current = false;
               onAssistantTurnEndRef.current?.();
@@ -1387,6 +1470,7 @@ export const useRealtimeConversation = ({
                 errMsg || ''
               );
               if (!recoverable) {
+                awaitingResponseCreatedRef.current = false;
                 isGeneratingResponseRef.current = false;
                 loadingIndicatorActiveRef.current = false;
                 onAssistantTurnEndRef.current?.();
@@ -1417,11 +1501,23 @@ export const useRealtimeConversation = ({
 
         wsRef.current = null;
         startingRef.current = false;
+        audioPipelineAttachedRef.current = false;
+
+        if (endpointTimerRef.current) {
+          clearTimeout(endpointTimerRef.current);
+          endpointTimerRef.current = null;
+        }
+        if (sessionFallbackTimerRef.current) {
+          clearTimeout(sessionFallbackTimerRef.current);
+          sessionFallbackTimerRef.current = null;
+        }
 
         const wasIntentional = intentionalCloseRef.current;
         intentionalCloseRef.current = false;
 
-        const hadPendingAssistantTurn = isGeneratingResponseRef.current || loadingIndicatorActiveRef.current;
+        const hadPendingAssistantTurn =
+          isGeneratingResponseRef.current || awaitingResponseCreatedRef.current || loadingIndicatorActiveRef.current;
+        awaitingResponseCreatedRef.current = false;
         isGeneratingResponseRef.current = false;
         loadingIndicatorActiveRef.current = false;
         if (hadPendingAssistantTurn) {
