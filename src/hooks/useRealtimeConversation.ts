@@ -755,7 +755,6 @@ export const useRealtimeConversation = ({
   const processedItemIdsRef = useRef<Set<string>>(new Set());
   const pendingTranscriptionIdsRef = useRef<Set<string>>(new Set());
   const itemDeltasRef = useRef<Map<string, string>>(new Map());
-  const userUiFlushedForTurnRef = useRef<boolean>(false);
   const hasUnprocessedSpeechRef = useRef<boolean>(false);
   const isGeneratingResponseRef = useRef<boolean>(false);
   const awaitingResponseCreatedRef = useRef<boolean>(false);
@@ -871,7 +870,6 @@ export const useRealtimeConversation = ({
     processedItemIdsRef.current.clear();
     pendingTranscriptionIdsRef.current.clear();
     itemDeltasRef.current.clear();
-    userUiFlushedForTurnRef.current = false;
     hasUnprocessedSpeechRef.current = false;
     isGeneratingResponseRef.current = false;
     awaitingResponseCreatedRef.current = false;
@@ -927,7 +925,6 @@ export const useRealtimeConversation = ({
       console.log('🔇 [Realtime Filter] Ignored non-meaningful speech / short fragment:', sentenceToProcess);
       accumulatedUtteranceRef.current = '';
       itemDeltasRef.current.clear();
-      userUiFlushedForTurnRef.current = false;
       hasUnprocessedSpeechRef.current = false;
       setStatusText('Listening for primary speaker voice…');
       return;
@@ -937,7 +934,6 @@ export const useRealtimeConversation = ({
       console.log('🔇 [Realtime Dedup] Ignored duplicate/echo utterance:', sentenceToProcess);
       accumulatedUtteranceRef.current = '';
       itemDeltasRef.current.clear();
-      userUiFlushedForTurnRef.current = false;
       hasUnprocessedSpeechRef.current = false;
       setStatusText('Listening for primary speaker voice…');
       return;
@@ -945,7 +941,7 @@ export const useRealtimeConversation = ({
 
     console.log('🚀 [Realtime Endpointing] Complete question captured, triggering single response:', sentenceToProcess);
 
-    // Ensure the complete question text is synchronized to the chat UI before response begins
+    // Display the complete finalized question in the chat UI once the interviewer has finished speaking
     onUserTranscriptRef.current(sentenceToProcess);
     lastSubmittedUtteranceRef.current = { text: sentenceToProcess, timestamp: Date.now() };
 
@@ -955,7 +951,6 @@ export const useRealtimeConversation = ({
     hasUnprocessedSpeechRef.current = false;
     accumulatedUtteranceRef.current = '';
     itemDeltasRef.current.clear();
-    userUiFlushedForTurnRef.current = false;
 
     setStatusText('Thinking & Generating…');
     onSpeechStoppedRef.current?.();
@@ -1007,7 +1002,6 @@ export const useRealtimeConversation = ({
       console.log('🔇 [Realtime Endpointing] Discarding non-meaningful speech / short fragment:', currentText);
       accumulatedUtteranceRef.current = '';
       itemDeltasRef.current.clear();
-      userUiFlushedForTurnRef.current = false;
       hasUnprocessedSpeechRef.current = false;
       setStatusText('Listening for primary speaker voice…');
       return;
@@ -1317,16 +1311,14 @@ export const useRealtimeConversation = ({
                   endpointTimerRef.current = null;
                 }
 
-                // Buffer initial deltas until meaningful speech is confirmed so fillers ("OK", "Hmm") or echoes never leak into UI
+                // Buffer deltas internally without displaying partial/word-by-word questions in the chat UI
                 if (!isGeneratingResponseRef.current) {
                   const preview = appendUniqueTranscript(accumulatedUtteranceRef.current, nextItemDelta.trim());
-
                   if (
-                    (userUiFlushedForTurnRef.current || isMeaningfulPrimarySpeech(preview)) &&
+                    isMeaningfulPrimarySpeech(preview) &&
                     !isDuplicateRecentUtterance(preview, lastSubmittedUtteranceRef.current)
                   ) {
-                    userUiFlushedForTurnRef.current = true;
-                    onUserTranscriptRef.current(preview);
+                    setStatusText('Listening to primary speaker…');
                   }
                 }
               }
@@ -1386,11 +1378,6 @@ export const useRealtimeConversation = ({
                     accumulatedUtteranceRef.current,
                     transcript
                   );
-                }
-
-                if (!isGeneratingResponseRef.current && isMeaningfulPrimarySpeech(accumulatedUtteranceRef.current)) {
-                  userUiFlushedForTurnRef.current = true;
-                  onUserTranscriptRef.current(accumulatedUtteranceRef.current);
                 }
 
                 if (
@@ -1501,8 +1488,6 @@ export const useRealtimeConversation = ({
                 isSubstantiveQuestionOrPrompt(accumulatedUtteranceRef.current) &&
                 !isDuplicateRecentUtterance(accumulatedUtteranceRef.current, lastSubmittedUtteranceRef.current)
               ) {
-                userUiFlushedForTurnRef.current = true;
-                onUserTranscriptRef.current(accumulatedUtteranceRef.current);
                 if (!speechActiveRef.current && pendingTranscriptionIdsRef.current.size === 0) {
                   scheduleEndpointCheck();
                 } else {
@@ -1511,7 +1496,6 @@ export const useRealtimeConversation = ({
               } else {
                 accumulatedUtteranceRef.current = '';
                 hasUnprocessedSpeechRef.current = false;
-                userUiFlushedForTurnRef.current = false;
                 setStatusText('Listening for primary speaker voice…');
               }
               break;
