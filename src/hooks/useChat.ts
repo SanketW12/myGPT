@@ -246,16 +246,15 @@ export const useChat = () => {
   };
 
   const addRealtimeUserMessage = useCallback((content: string) => {
-    if (!content.trim()) return;
+    const trimmed = content.trim();
+    if (!trimmed) return;
     realtimeUserStreamingRef.current = false;
     setMessages((prev) => {
       const last = prev[prev.length - 1];
-      const userMessage = { role: 'user', content: content.trim() };
-      // If the last message is already user and assistant hasn't started, update it with the full accumulated sentence
-      if (last?.role === 'user' && !realtimeAssistantActiveRef.current) {
-        return [...prev.slice(0, -1), userMessage];
+      if (last?.role === 'user' && last.content.trim() === trimmed) {
+        return prev;
       }
-      return [...prev, userMessage];
+      return [...prev, { role: 'user', content: trimmed }];
     });
   }, []);
 
