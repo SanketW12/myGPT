@@ -588,7 +588,8 @@ const buildRealtimeInstructions = (instructions: string) => {
 - STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okk", "Okay", "Hmm", "What?", "Wait what?", "Sorry?", "Pardon?", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
 - Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
-- Follow the mandatory response structure: lead with the simplest, most direct answer in natural, humanized spoken words (never high-level abstract fluff, especially for scenario-based questions—state the exact cause and exact fix plainly; for Generative AI questions, give a complete, detailed, step-by-step proper answer inside Direct Answer in simple humanized words), followed by a short, relatable Real-World Example in everyday language.`;
+- Provide the exact simple, natural, interview-ready answer the candidate can speak directly in front of the interviewer—sounding like a real conversation (not a textbook) in clear, easy-to-understand English, structured cleanly to cover the important technical points without memorizing, rephrasing, unnecessary details, or lengthy explanations.
+- Follow the mandatory response structure: lead with the simplest, most direct spoken answer inside Direct Answer (for scenario-based questions, state the exact cause and fix plainly; for Generative AI questions, give a complete, step-by-step proper answer inside Direct Answer in simple humanized words), followed by a short, relatable Real-World Example in everyday language.`;
 };
 
 /**

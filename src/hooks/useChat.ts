@@ -71,7 +71,7 @@ export const useChat = () => {
 
         const promptText =
           userText ||
-          'This is a technical development problem or code question. Provide the solution or shortest explanation strictly from the development perspective of the stated skills (React, TypeScript, JavaScript, Golang, Node.js, Python, Generative AI, Docker, CI/CD, Cloud, AI integration). Do NOT go outside the context provided in the image.';
+          'Provide the exact simple, natural, interview-ready spoken answer the candidate can speak directly in front of an interviewer—sounding like a real conversation (not a textbook) in clear, easy-to-understand English, structured cleanly to cover the important technical points without unnecessary details or lengthy explanations. Stay strictly within the stated skills (React, TypeScript, JavaScript, Golang, Node.js, Python, Generative AI, Docker, CI/CD, Cloud, AI integration) and do NOT go outside the context provided in the image.';
 
         const contentPayload: any[] = [
           {
