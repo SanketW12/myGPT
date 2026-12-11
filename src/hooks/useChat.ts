@@ -71,7 +71,7 @@ export const useChat = () => {
 
         const promptText =
           userText ||
-          'This is a technical development problem or code question. Provide the solution from the perspective of an experienced React.js and React Native Developer, covering both React.js and React Native (wherever applicable) in the mandatory 4-part format (Direct Answer, React.js, React Native, Key Differences). Do NOT include unsolicited examples, code snippets, or a Best Practices section unless explicitly asked. Do NOT go outside the context provided in the image.';
+          'Provide the exact short, simple, natural spoken answer the candidate can read directly to an interviewer—covering the important technical points in easy-to-understand conversational English without memorizing or rephrasing. If the image is asking about code or is a coding/debugging problem, provide clean working code along with a brief spoken explanation; if it is a conceptual question, do NOT output code blocks. Answer ONLY what is asked from a React Native perspective without forcing "In React Native..." at the start when not needed (mention React.js only if unavailable in React Native or explicitly asked), and stay strictly within the image context.';
 
         const contentPayload: any[] = [
           {

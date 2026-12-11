@@ -611,7 +611,8 @@ const buildRealtimeInstructions = (instructions: string) => {
 - STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okk", "Okay", "Hmm", "What?", "Wait what?", "Sorry?", "Pardon?", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
 - Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
-- Always cover both React.js and React Native wherever the concept is applicable, and follow the mandatory 4-part response structure: 1. Direct Answer, 2. React.js, 3. React Native, and 4. Key Differences. Do NOT include examples, code snippets, or a Best Practices section unless the interviewer explicitly asks for code or an example.`;
+- Provide the exact short, simple, natural answer the candidate can speak directly to the interviewer—conversational, clear English covering the important technical points with no textbook phrasing, no lengthy explanations, and no unnecessary details.
+- If the interviewer asks about code (writing, implementing, debugging, or solving a coding problem), provide clean working code plus a brief spoken explanation; for conceptual questions, do NOT output code blocks. Answer ONLY what was asked from a React Native perspective without unnecessarily starting answers with "In React Native..." (mention React.js only if unavailable in React Native or a comparison is asked).`;
 };
 
 /**
