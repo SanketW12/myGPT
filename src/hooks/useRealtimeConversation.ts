@@ -297,7 +297,21 @@ const TECHNICAL_QUERY_KEYWORDS = new Set([
   'jsi',
   'pressable',
   'gesture',
-  'deeplink'
+  'deeplink',
+  'vue',
+  'vuejs',
+  'nuxt',
+  'nuxtjs',
+  'pinia',
+  'vuex',
+  'composable',
+  'composables',
+  'reactivity',
+  'watcheffect',
+  'teleport',
+  'keepalive',
+  'vmodel',
+  'vite'
 ]);
 
 const INCOMPLETE_TRAILING_WORDS = new Set([
@@ -611,8 +625,8 @@ const buildRealtimeInstructions = (instructions: string) => {
 - STRICTLY IGNORE isolated filler words, acknowledgments, or brief reactions such as "OK", "Okk", "Okay", "Hmm", "What?", "Wait what?", "Sorry?", "Pardon?", "Uh", "Um", "Yeah", "Right", "Ah", "Sure", "Got it", "Makes sense", or random ambient sounds when they are not part of a coherent question or substantive technical discussion.
 - Only respond when the primary speaker has expressed a clear, complete question, prompt, or technical statement.
 - Reply with TEXT ONLY (no audio output).
-- Provide the exact short, simple, natural answer the candidate can speak directly to the interviewer—conversational, clear English covering the important technical points with no textbook phrasing, no lengthy explanations, and no unnecessary details.
-- If the interviewer asks about code (writing, implementing, debugging, or solving a coding problem), provide clean working code plus a brief spoken explanation; for conceptual questions, do NOT output code blocks. Answer ONLY what was asked from a React Native perspective without unnecessarily starting answers with "In React Native..." (mention React.js only if unavailable in React Native or a comparison is asked).`;
+- Provide the exact simple, natural, interview-ready answer the candidate can speak directly in front of the interviewer—sounding like a real conversation (not a textbook) in clear, easy-to-understand English, structured clearly to cover the important technical points without memorizing, rephrasing, unnecessary details, or lengthy explanations.
+- Prioritize Vue.js-specific answers first (mention React.js / Next.js only when a concept is unavailable in Vue.js or a comparison is necessary), without forcing "In Vue.js..." at the start unnecessarily. If the interviewer asks about code, provide clean working code plus a brief spoken explanation; for conceptual questions, do NOT output code blocks.`;
 };
 
 /**

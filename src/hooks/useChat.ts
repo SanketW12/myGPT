@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import OpenAI from 'openai';
-import { REACT_NATIVE_DEVELOPER_PROMPT } from '../prompts/reactNativeDeveloper';
+import { VUE_DEVELOPER_PROMPT } from '../prompts/vueDeveloper';
 
 const DEFAULT_TEMPERATURE = Number(import.meta.env.VITE_TEMPERATURE || 0.2);
 const CHAT_MODEL = import.meta.env.VITE_MODEL || 'gpt-4o-mini';
@@ -19,7 +19,7 @@ interface Message {
 
 export const useChat = () => {
   const systemPrompt =
-    import.meta.env.VITE_SYSTEM_PROMPT || REACT_NATIVE_DEVELOPER_PROMPT;
+    import.meta.env.VITE_SYSTEM_PROMPT || VUE_DEVELOPER_PROMPT;
 
   const [messages, setMessages] = useState<Message[]>(() => {
     const saved = localStorage.getItem('chatMessages');
@@ -71,7 +71,7 @@ export const useChat = () => {
 
         const promptText =
           userText ||
-          'Provide the exact short, simple, natural spoken answer the candidate can read directly to an interviewer—covering the important technical points in easy-to-understand conversational English without memorizing or rephrasing. If the image is asking about code or is a coding/debugging problem, provide clean working code along with a brief spoken explanation; if it is a conceptual question, do NOT output code blocks. Answer ONLY what is asked from a React Native perspective without forcing "In React Native..." at the start when not needed (mention React.js only if unavailable in React Native or explicitly asked), and stay strictly within the image context.';
+          'Provide the exact simple, natural, interview-ready spoken answer the candidate can speak directly in front of the interviewer—sounding like a real conversation (not a textbook) in clear, easy-to-understand English, structured cleanly to cover the important technical points without memorizing, rephrasing, unnecessary details, or lengthy explanations. Prioritize Vue.js first (mention React.js / Next.js only if unavailable in Vue.js or a comparison is necessary). If the image asks about code or is a coding/debugging problem, provide clean working code along with a brief spoken explanation; for conceptual questions, do NOT output code blocks. Stay strictly within the image context.';
 
         const contentPayload: any[] = [
           {
