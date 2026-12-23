@@ -107,6 +107,12 @@ code *,
   -webkit-app-region: no-drag;
 }
 
+/* Prevent Chromium scroll anchoring from shifting chat scroll position during streaming */
+.custom-scrollbar,
+.custom-scrollbar * {
+  overflow-anchor: none;
+}
+
 body.resizing-window,
 body.resizing-window * {
   cursor: default !important;

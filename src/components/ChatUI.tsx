@@ -1,6 +1,6 @@
 /* eslint-disable jsx-a11y/media-has-caption */
 /* eslint-disable react/react-in-jsx-scope */
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useLayoutEffect } from 'react';
 import { AreaScreenshot } from './AreaScreenshot';
 
 import { useChat } from '../hooks/useChat';
@@ -15,7 +15,8 @@ import { ChatHeader } from './chat/ChatHeader';
 import { ScreenshotModal } from './chat/ScreenshotModal';
 
 export default function ChatUI() {
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const lastUserMessageRef = useRef<HTMLDivElement>(null);
 
   const {
     messages,
@@ -115,9 +116,28 @@ export default function ChatUI() {
     onToggleRealtime: handleToggleRealtime
   });
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading]);
+  const lastUserIndex = messages.reduce(
+    (lastIdx, msg, idx) => (msg.role === 'user' ? idx : lastIdx),
+    -1
+  );
+
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    if (lastUserIndex === -1) {
+      container.scrollTop = 0;
+      return;
+    }
+
+    const target = lastUserMessageRef.current;
+    if (!target) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const paddingTop = parseFloat(window.getComputedStyle(container).paddingTop) || 0;
+    container.scrollTop += targetRect.top - containerRect.top - paddingTop;
+  }, [lastUserIndex]);
 
   // Handler for cursor corner-drag resizing (reduce or expand window)
   const handleCornerResizeStart = (e: React.MouseEvent) => {
@@ -187,7 +207,9 @@ export default function ChatUI() {
       <MessageList
         messages={messages}
         loading={loading}
-        messagesEndRef={messagesEndRef}
+        lastUserIndex={lastUserIndex}
+        scrollContainerRef={scrollContainerRef}
+        lastUserMessageRef={lastUserMessageRef}
       />
 
       <InputArea
