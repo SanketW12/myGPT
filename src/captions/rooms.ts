@@ -12,6 +12,8 @@ export interface CaptionRoom {
   audioBase64?: string;
   audioMime?: string;
   audioSeq?: number;
+  transcriptSeq?: number;
+  captionError?: string;
 }
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

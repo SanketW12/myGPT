@@ -31,7 +31,7 @@ The Assistants API (assistants and threads) was shut down by OpenAI on August 26
 
 ### Phone captions
 
-Open **Settings → Client config** to create a new room and QR code. Scan it with the hosted [mygptClient](https://mygpt-captions.web.app) app, tap **Listen**, and spoken words appear as subtitles in this window.
+Open **Settings → Client config** to create a new room and QR code. Scan it with the hosted [mygptClient](https://mygpt-captions.web.app) app and tap **Listen**. The phone transcribes with OpenAI and sends the text through Firebase; this window only displays the captions.
 
 ### Auto-start voice
 

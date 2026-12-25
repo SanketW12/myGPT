@@ -30,6 +30,7 @@ export default function ChatUI() {
   // Screenshots wait here until the user sends them, optionally with typed context
   const [attachments, setAttachments] = useState<string[]>([]);
   const [clientConfigOpen, setClientConfigOpen] = useState(false);
+  const [captionsClosed, setCaptionsClosed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const captionRoom = useCaptionRoom();
 
@@ -130,6 +131,14 @@ export default function ChatUI() {
     saveAutoStartVoice(enabled);
   };
 
+  useEffect(() => {
+    if (!captionRoom.captionText) setCaptionsClosed(false);
+  }, [captionRoom.captionText]);
+
+  useEffect(() => {
+    setCaptionsClosed(false);
+  }, [captionRoom.roomId]);
+
   // A live Realtime session keeps its streams, so reconnect it on the new source
   const isRealtimeRef = useRef(isRealtime);
   isRealtimeRef.current = isRealtime;
@@ -209,7 +218,13 @@ export default function ChatUI() {
         onEnterAreaCaptureMode={() => setIsAreaCaptureMode(true)}
       />
 
-      <SubtitleOverlay text={captionRoom.captionText} phoneConnected={captionRoom.phoneConnected} />
+      {!captionsClosed && (
+        <SubtitleOverlay
+          text={captionRoom.captionText}
+          phoneConnected={captionRoom.phoneConnected}
+          onClose={() => setCaptionsClosed(true)}
+        />
+      )}
 
       <ClientConfigPanel
         open={clientConfigOpen}
