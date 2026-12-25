@@ -1,7 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter&display=swap');
 @import "tailwindcss";
 
-/* Universally enforce standard arrow cursor across all elements and states */
+/* Universally enforce standard arrow cursor across all elements */
 *,
 *::before,
 *::after,
@@ -11,11 +11,10 @@ body,
   cursor: default !important;
 }
 
-*:hover,
-*:active,
-*:focus,
-*:focus-within {
-  cursor: default !important;
+/* Keep buttons as a single hit target so SVG/text children do not flicker the cursor on hover */
+button *,
+[role="button"] * {
+  pointer-events: none;
 }
 
 /* Ensure WebKit resizers and scrollbar corners also strictly preserve standard arrow cursor */
@@ -69,9 +68,7 @@ input[type="text"],
 input[type="search"],
 textarea,
 button,
-button *,
 [role="button"],
-[role="button"] *,
 .cursor-text,
 .cursor-pointer,
 .cursor-grab,
@@ -95,14 +92,9 @@ button *,
 [class*="crosshair"],
 pre,
 code,
-pre *,
-code *,
 .markdown-container,
-.markdown-container *,
 .wmde-markdown,
-.wmde-markdown *,
-.w-md-editor-text-pre,
-.w-md-editor-text-pre * {
+.w-md-editor-text-pre {
   cursor: default !important;
   -webkit-app-region: no-drag;
 }

@@ -71,14 +71,14 @@ export const useChat = () => {
 
         const promptText =
           userText ||
-          'Provide the exact simple, natural, interview-ready spoken answer the candidate can speak directly in front of an interviewer—sounding like a real conversation (not a textbook) in clear, easy-to-understand English, structured cleanly to cover the important technical points without unnecessary details or lengthy explanations. Stay strictly within the stated skills (React, TypeScript, JavaScript, Golang, Node.js, Python, Generative AI, Docker, CI/CD, Cloud, AI integration) and do NOT go outside the context provided in the image.';
+          'Read and analyze the screenshot carefully. Identify whatever question, coding problem, code snippet, error message, diagram, or text is shown in the image, and provide a clear, accurate, easy-to-understand explanation and solution. If the image contains a coding problem or code, include clean working code with a brief explanation of the approach. If it contains an error or log, explain the root cause and how to fix it. If it contains a concept or question, answer it directly with the key points and a practical example. Focus strictly on the content shown in the image and ignore unrelated UI elements or background people.';
 
         const contentPayload: any[] = [
           {
             type: 'input_text',
             text: promptText
           },
-          { type: 'input_image', image_url: imageDataUrl, detail: 'auto' }
+          { type: 'input_image', image_url: imageDataUrl, detail: 'high' }
         ];
 
         const stream = await openaiClient.responses.create(

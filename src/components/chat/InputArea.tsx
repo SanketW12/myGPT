@@ -55,9 +55,9 @@ export const InputArea: React.FC<InputAreaProps> = ({
     }, [attachedImage]);
 
     return (
-        <div className="border-t border-gray-700/50 flex flex-col bg-gray-800/50 backdrop-blur-sm relative">
+        <div className="border-t border-gray-700/50 flex flex-col bg-gray-800/50 backdrop-blur-sm relative z-20">
             {(isRealtime || realtimeStatus) && (
-                <div className="absolute -top-10 left-0 right-0 flex justify-center">
+                <div className="pointer-events-none absolute -top-10 left-0 right-0 flex justify-center">
                     <div className={`${isRealtime ? 'bg-green-600 animate-pulse' : 'bg-amber-600'} text-white px-4 py-1 rounded-full text-sm font-medium flex items-center gap-2 max-w-[90%] shadow-lg`}>
                         <Radio size={14} className={isRealtime ? 'animate-spin' : ''} />
                         <span className="truncate">
@@ -67,7 +67,7 @@ export const InputArea: React.FC<InputAreaProps> = ({
                 </div>
             )}
             {isRecording && !isRealtime && (
-                <div className="absolute -top-10 left-0 right-0 flex justify-center">
+                <div className="pointer-events-none absolute -top-10 left-0 right-0 flex justify-center">
                     <div className="bg-red-600 text-white px-4 py-1 rounded-full text-sm font-medium animate-pulse flex items-center gap-2 shadow-lg">
                         <span className="w-2 h-2 bg-white rounded-full"></span>
                         Listening to microphone... (Press Shift to Send)
@@ -75,7 +75,7 @@ export const InputArea: React.FC<InputAreaProps> = ({
                 </div>
             )}
             {isTranscribing && (
-                <div className="absolute -top-10 left-0 right-0 flex justify-center">
+                <div className="pointer-events-none absolute -top-10 left-0 right-0 flex justify-center">
                     <div className="bg-purple-600 text-white px-4 py-1 rounded-full text-sm font-medium animate-pulse flex items-center gap-2 shadow-lg">
                         <span className="w-2 h-2 bg-white rounded-full"></span>
                         Transcribing & Sending to chat...
@@ -83,7 +83,7 @@ export const InputArea: React.FC<InputAreaProps> = ({
                 </div>
             )}
             {isProcessingScreenshot && (
-                <div className="absolute -top-10 left-0 right-0 flex justify-center">
+                <div className="pointer-events-none absolute -top-10 left-0 right-0 flex justify-center">
                     <div className="bg-blue-600 text-white px-4 py-1 rounded-full text-sm font-medium animate-pulse flex items-center gap-2">
                         <span className="w-2 h-2 bg-white rounded-full"></span>
                         Processing Screenshot...
@@ -105,8 +105,9 @@ export const InputArea: React.FC<InputAreaProps> = ({
                                 <button
                                     type="button"
                                     onClick={onRemoveAttachment}
-                                    className="absolute -top-1.5 -right-1.5 bg-red-600 hover:bg-red-700 text-white rounded-full p-0.5 shadow-md transition-transform hover:scale-110"
-                                    title="Remove screenshot"
+                                    className="undraggable absolute -top-1.5 -right-1.5 bg-red-600 hover:bg-red-700 text-white rounded-full p-0.5 shadow-md transition-transform hover:scale-110"
+                                    style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
+                                    aria-label="Remove screenshot"
                                 >
                                     <X size={12} strokeWidth={2.5} />
                                 </button>
@@ -126,8 +127,9 @@ export const InputArea: React.FC<InputAreaProps> = ({
                         <button
                             type="button"
                             onClick={onRemoveAttachment}
-                            className="text-gray-400 hover:text-red-400 p-1.5 rounded-md text-xs font-medium flex items-center gap-1 hover:bg-gray-800/80 transition-colors shrink-0"
-                            title="Discard screenshot attachment"
+                            className="undraggable text-gray-400 hover:text-red-400 p-1.5 rounded-md text-xs font-medium flex items-center gap-1 hover:bg-gray-800/80 transition-colors shrink-0"
+                            style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
+                            aria-label="Discard screenshot attachment"
                         >
                             <Trash2 size={13} />
                             <span className="hidden sm:inline">Remove</span>
@@ -181,7 +183,7 @@ export const InputArea: React.FC<InputAreaProps> = ({
                         }}
                         className={`undraggable p-2.5 sm:p-3 hover:opacity-80 rounded-lg transition-colors cursor-default ${loading ? 'bg-red-600' : 'bg-gray-900'}`}
                         style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                        title={loading ? "Stop Generating" : attachedImage ? "Send Screenshot & Message" : "Send Message"}
+                        aria-label={loading ? 'Stop Generating' : attachedImage ? 'Send Screenshot & Message' : 'Send Message'}
                     >
                         {loading ? <Square size={18} fill="white" /> : <Send size={18} color="white" />}
                     </button>
@@ -190,20 +192,20 @@ export const InputArea: React.FC<InputAreaProps> = ({
                     <button
                         onClick={isRecording ? stopRecording : startRecording}
                         disabled={isRealtime || isListening}
-                        className={`undraggable p-2.5 sm:p-3 hover:opacity-80 rounded-lg transition-all cursor-default ${
+                        className={`undraggable p-2.5 sm:p-3 hover:opacity-80 rounded-lg transition-colors cursor-default ${
                             isRealtime || isListening
-                                ? 'bg-gray-800 opacity-40 cursor-not-allowed'
+                                ? 'bg-gray-800 opacity-40'
                                 : isRecording
                                 ? 'bg-red-600 animate-pulse ring-2 ring-red-400'
                                 : 'bg-gray-900'
                         }`}
                         style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                        title={
+                        aria-label={
                             isRealtime || isListening
-                                ? "Microphone disabled (Realtime system audio listening active)"
+                                ? 'Microphone disabled (Realtime system audio listening active)'
                                 : isRecording
-                                ? "Stop Listening & Submit (Shift)"
-                                : "Start Listening (Shift)"
+                                ? 'Stop Listening & Submit (Shift)'
+                                : 'Start Listening (Shift)'
                         }
                     >
                         <Mic size={18} color="white" />
@@ -225,7 +227,7 @@ export const InputArea: React.FC<InputAreaProps> = ({
                             isRealtime || isListening ? 'bg-green-500 animate-pulse ring-2 ring-green-300' : 'bg-gray-900'
                         }`}
                         style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                        title={isRealtime || isListening ? 'Stop Realtime (Space or click)' : 'Start Realtime (Space)'}
+                        aria-label={isRealtime || isListening ? 'Stop Realtime (Space or click)' : 'Start Realtime (Space)'}
                     >
                         <Radio size={18} color="white" />
                     </button>
@@ -234,7 +236,7 @@ export const InputArea: React.FC<InputAreaProps> = ({
                         onClick={onEnterAreaCaptureMode}
                         className={`undraggable p-2.5 sm:p-3 hover:opacity-80 rounded-lg transition-colors cursor-default ${isAreaCaptureMode ? 'bg-blue-500 animate-pulse' : 'bg-gray-900'}`}
                         style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                        title="Area Screenshot (S)"
+                        aria-label="Area Screenshot (S)"
                     >
                         <Crop size={18} color="white" />
                     </button>

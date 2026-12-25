@@ -87,12 +87,12 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             <div className="flex items-center gap-2 shrink-0">
                 <button
                     onClick={() => setUseAssistantAPI(!useAssistantAPI)}
-                    className={`undraggable px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 shadow-sm cursor-default ${useAssistantAPI
+                    className={`undraggable px-2.5 py-1 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-sm cursor-default ${useAssistantAPI
                         ? 'bg-purple-600 hover:bg-purple-700 text-white shadow-purple-900/20'
                         : 'bg-green-600 hover:bg-green-700 text-white shadow-green-900/20'
                         }`}
                     style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                    title="Toggle Assistant / Fast API mode"
+                    aria-label="Toggle Assistant / Fast API mode"
                 >
                     <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse"></span>
                     <span>{useAssistantAPI ? 'Assistant' : 'Fast'}</span>
@@ -101,9 +101,9 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 {messageCount > 0 && (
                     <button
                         onClick={clearChat}
-                        className="undraggable px-2 py-1 text-xs bg-red-600/10 hover:bg-red-600 text-red-500 hover:text-white border border-red-600/50 rounded-lg transition-all duration-200 font-medium cursor-default"
+                        className="undraggable px-2 py-1 text-xs bg-red-600/10 hover:bg-red-600 text-red-500 hover:text-white border border-red-600/50 rounded-lg transition-colors duration-200 font-medium cursor-default"
                         style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                        title="Clear conversation"
+                        aria-label="Clear conversation"
                     >
                         Clear
                     </button>
@@ -114,10 +114,9 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             <div
                 className="draggable flex items-center gap-1.5 px-3 py-1 rounded-full bg-gray-700/40 hover:bg-gray-700/70 text-gray-300 hover:text-white transition-colors text-xs font-medium tracking-wide mx-2 cursor-default select-none"
                 style={{ WebkitAppRegion: 'drag', cursor: 'default' } as React.CSSProperties}
-                title="Click and drag to move screen"
             >
-                <GripHorizontal className="w-4 h-4 text-gray-300" />
-                <span className="text-[11px] opacity-75 hidden sm:inline">Drag Screen</span>
+                <GripHorizontal className="w-4 h-4 text-gray-300 pointer-events-none" />
+                <span className="text-[11px] opacity-75 hidden sm:inline pointer-events-none">Drag Screen</span>
             </div>
 
             {/* Right section: Settings and Window Controls */}
@@ -160,7 +159,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                     onClick={handleToggleSize}
                     className="undraggable p-1.5 text-gray-400 hover:text-white hover:bg-gray-700/60 rounded-md transition-colors cursor-default"
                     style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                    title={isCompact ? 'Restore standard size (700x700)' : 'Reduce window size (Compact mode)'}
+                    aria-label={isCompact ? 'Restore standard size (700x700)' : 'Reduce window size (Compact mode)'}
                 >
                     {isCompact ? <Maximize2 className="w-3.5 h-3.5" /> : <Minimize2 className="w-3.5 h-3.5" />}
                 </button>
@@ -170,7 +169,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                     onClick={handleMinimize}
                     className="undraggable p-1.5 text-gray-400 hover:text-white hover:bg-gray-700/60 rounded-md transition-colors cursor-default"
                     style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                    title="Minimize window"
+                    aria-label="Minimize window"
                 >
                     <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -180,7 +179,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                     onClick={handleClose}
                     className="undraggable p-1.5 text-gray-400 hover:text-white hover:bg-red-600/80 rounded-md transition-colors cursor-default"
                     style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
-                    title="Close window"
+                    aria-label="Close window"
                 >
                     <X className="w-3.5 h-3.5" />
                 </button>

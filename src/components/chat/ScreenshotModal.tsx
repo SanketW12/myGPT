@@ -27,6 +27,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                     <button
                         onClick={onClose}
                         className="text-gray-400 hover:text-white text-2xl leading-none"
+                        aria-label="Close preview"
                     >
                         ×
                     </button>
@@ -40,12 +41,14 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                     <button
                         onClick={onDownload}
                         className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors font-medium"
+                        aria-label="Download screenshot"
                     >
                         Download
                     </button>
                     <button
                         onClick={onClose}
                         className="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition-colors font-medium"
+                        aria-label="Close preview"
                     >
                         Close
                     </button>
