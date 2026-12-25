@@ -17,7 +17,16 @@ PORT=3000
 VITE_API_KEY=sk-proj-...
 VITE_THREAD_ID=thread_...
 VITE_ASSISTANT_ID=asst_...
+VITE_FIREBASE_API_KEY=
+VITE_FIREBASE_AUTH_DOMAIN=mygpt-captions.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=mygpt-captions
+VITE_FIREBASE_APP_ID=
+VITE_CLIENT_URL=https://mygpt-captions.web.app
 ```
+
+### Phone captions
+
+Open **Settings → Client config** to create a new room and QR code. Scan it with the hosted [mygptClient](https://mygpt-captions.web.app) app. The phone transcribes with OpenAI and sends the text through Firebase; this window only displays the captions.
 
 ## How to Start the App
 

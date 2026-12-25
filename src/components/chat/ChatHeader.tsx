@@ -1,20 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import { GripHorizontal, Minimize2, Maximize2, Minus, X } from 'lucide-react';
+import { GripHorizontal, Minimize2, Maximize2, Minus, Settings, X } from 'lucide-react';
 
 interface ChatHeaderProps {
     messageCount: number;
     useAssistantAPI: boolean;
     setUseAssistantAPI: (use: boolean) => void;
     clearChat: () => void;
+    onOpenClientConfig: () => void;
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
     messageCount,
     useAssistantAPI,
     setUseAssistantAPI,
-    clearChat
+    clearChat,
+    onOpenClientConfig
 }) => {
     const [isCompact, setIsCompact] = useState(false);
+    const [showSettings, setShowSettings] = useState(false);
 
     useEffect(() => {
         // Listen for window size changes from main process if available
@@ -117,8 +120,41 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 <span className="text-[11px] opacity-75 hidden sm:inline">Drag Screen</span>
             </div>
 
-            {/* Right section: Window Controls (Reduce Size, Minimize, Close) */}
+            {/* Right section: Settings and Window Controls */}
             <div className="flex items-center gap-1 shrink-0">
+                <div className="relative">
+                    <button
+                        type="button"
+                        onClick={() => setShowSettings((open) => !open)}
+                        className={`undraggable p-1.5 rounded-md transition-colors cursor-default ${showSettings ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white hover:bg-gray-700/60'}`}
+                        style={{ WebkitAppRegion: 'no-drag', cursor: 'default' } as React.CSSProperties}
+                        title="Settings"
+                    >
+                        <Settings className="w-3.5 h-3.5" />
+                    </button>
+
+                    {showSettings && (
+                        <div
+                            className="undraggable absolute right-0 mt-2 w-64 p-3 rounded-xl bg-gray-900/95 border border-gray-700 shadow-xl z-20"
+                            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                        >
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowSettings(false);
+                                    onOpenClientConfig();
+                                }}
+                                className="w-full rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500"
+                            >
+                                Client config
+                            </button>
+                            <p className="mt-2 text-[11px] leading-snug text-gray-500">
+                                Creates a new room and QR. Scan it with the phone client to send live captions here.
+                            </p>
+                        </div>
+                    )}
+                </div>
+
                 {/* Reduce / Compact size toggle */}
                 <button
                     onClick={handleToggleSize}

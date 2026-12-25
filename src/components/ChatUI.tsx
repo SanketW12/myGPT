@@ -1,6 +1,6 @@
 /* eslint-disable jsx-a11y/media-has-caption */
 /* eslint-disable react/react-in-jsx-scope */
-import React, { useRef, useLayoutEffect } from 'react';
+import React, { useEffect, useRef, useLayoutEffect, useState } from 'react';
 import { AreaScreenshot } from './AreaScreenshot';
 
 import { useChat } from '../hooks/useChat';
@@ -8,15 +8,21 @@ import { useAudioRecording } from '../hooks/useAudioRecording';
 import { useScreenshot } from '../hooks/useScreenshot';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useRealtimeConversation } from '../hooks/useRealtimeConversation';
+import { useCaptionRoom } from '../hooks/useCaptionRoom';
 
 import { MessageList } from './chat/MessageList';
 import { InputArea } from './chat/InputArea';
 import { ChatHeader } from './chat/ChatHeader';
 import { ScreenshotModal } from './chat/ScreenshotModal';
+import { ClientConfigPanel } from './chat/ClientConfigPanel';
+import { SubtitleOverlay } from './chat/SubtitleOverlay';
 
 export default function ChatUI() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const lastUserMessageRef = useRef<HTMLDivElement>(null);
+  const [clientConfigOpen, setClientConfigOpen] = useState(false);
+  const [captionsClosed, setCaptionsClosed] = useState(false);
+  const captionRoom = useCaptionRoom();
 
   const {
     messages,
@@ -139,6 +145,14 @@ export default function ChatUI() {
     container.scrollTop += targetRect.top - containerRect.top - paddingTop;
   }, [lastUserIndex]);
 
+  useEffect(() => {
+    if (!captionRoom.captionText) setCaptionsClosed(false);
+  }, [captionRoom.captionText]);
+
+  useEffect(() => {
+    setCaptionsClosed(false);
+  }, [captionRoom.roomId]);
+
   // Handler for cursor corner-drag resizing (reduce or expand window)
   const handleCornerResizeStart = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -202,6 +216,10 @@ export default function ChatUI() {
         useAssistantAPI={useAssistantAPI}
         setUseAssistantAPI={setUseAssistantAPI}
         clearChat={clearChat}
+        onOpenClientConfig={() => {
+          setClientConfigOpen(true);
+          void captionRoom.openNewRoom();
+        }}
       />
 
       <MessageList
@@ -233,6 +251,27 @@ export default function ChatUI() {
         isProcessingScreenshot={isProcessingScreenshot}
         isAreaCaptureMode={isAreaCaptureMode}
         onEnterAreaCaptureMode={() => setIsAreaCaptureMode(true)}
+      />
+
+      {!captionsClosed && (
+        <SubtitleOverlay
+          text={captionRoom.captionText}
+          phoneConnected={captionRoom.phoneConnected}
+          onClose={() => setCaptionsClosed(true)}
+        />
+      )}
+
+      <ClientConfigPanel
+        open={clientConfigOpen}
+        creating={captionRoom.creating}
+        error={captionRoom.error}
+        roomId={captionRoom.roomId}
+        joinUrl={captionRoom.joinUrl}
+        phoneConnected={captionRoom.phoneConnected}
+        onClose={() => setClientConfigOpen(false)}
+        onCreateRoom={() => {
+          void captionRoom.openNewRoom();
+        }}
       />
 
       {/* Interactive Bottom-Right Corner Resize Handle (Normal Arrow Cursor) */}
