@@ -1,40 +1,14 @@
 import { useState, useCallback } from 'react';
-import { createWorker } from 'tesseract.js';
 
 interface UseScreenshotProps {
-  onOCRComplete?: (text: string) => void;
   onImageCaptured?: (dataUrl: string) => void;
 }
 
-export const useScreenshot = ({ onOCRComplete, onImageCaptured }: UseScreenshotProps = {}) => {
+export const useScreenshot = ({ onImageCaptured }: UseScreenshotProps = {}) => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [isAreaCaptureMode, setIsAreaCaptureMode] = useState(false);
-
-  const performOCR = useCallback(async (imageDataUrl: string) => {
-    console.log('🔍 Performing OCR...');
-    setIsProcessing(true);
-
-    try {
-      const worker = await createWorker('eng');
-      const ret = await worker.recognize(imageDataUrl);
-      console.log('OCR Text:', ret.data.text);
-
-      await worker.terminate();
-
-      if (ret.data.text && ret.data.text.trim()) {
-        const text = `Screenshot Text:\n${ret.data.text}`;
-        if (onOCRComplete) onOCRComplete(text);
-      } else {
-        console.log('⚠️ No text found in screenshot');
-      }
-    } catch (error) {
-      console.error('OCR Error:', error);
-    } finally {
-      setIsProcessing(false);
-    }
-  }, [onOCRComplete]);
 
   const takeFullScreenScreenshot = useCallback(async () => {
     console.log('📸 Taking screenshot...');
@@ -80,20 +54,18 @@ export const useScreenshot = ({ onOCRComplete, onImageCaptured }: UseScreenshotP
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           stream.getTracks().forEach(track => track.stop());
 
-          const imageDataUrl = canvas.toDataURL('image/png');
+          // JPEG keeps full-screen captures small enough to upload quickly
+          const imageDataUrl = canvas.toDataURL('image/jpeg', 0.9);
           console.log('✅ Full screen screenshot captured successfully!');
-
-          // Default behavior: Perform OCR
-          await performOCR(imageDataUrl);
-        } else {
-          setIsProcessing(false);
+          onImageCaptured?.(imageDataUrl);
         }
+        setIsProcessing(false);
       };
     } catch (error) {
       console.error('Error taking screenshot:', error);
       setIsProcessing(false);
     }
-  }, [isProcessing, performOCR]);
+  }, [isProcessing, onImageCaptured]);
 
   const captureForDownload = useCallback(async () => {
     console.log('⬇️ Taking screenshot for download...');

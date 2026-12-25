@@ -6,7 +6,7 @@ A desktop AI assistant application built with Electron, React, Vite, and the Ope
 
 1. **Node.js**: Make sure you have Node.js installed (v18+ recommended).
 2. **Yarn** or **NPM**: Yarn is primarily used in this project.
-3. **OpenAI API Key**: You will need an API key from OpenAI and an Assistant/Thread configuration.
+3. **OpenAI API Key**: You will need an API key from OpenAI.
 
 ## Environment Variables
 
@@ -15,9 +15,27 @@ Before starting the app, ensure you have a `.env` file in the root of the projec
 ```env
 PORT=3000
 VITE_API_KEY=sk-proj-...
-VITE_THREAD_ID=thread_...
-VITE_ASSISTANT_ID=asst_...
 ```
+
+## OpenAI models
+
+| Feature | API | Model |
+| --- | --- | --- |
+| Typed questions | Responses | `gpt-6-luna` (reasoning `none`, lowest latency) |
+| Screenshots | Responses | `gpt-6.1-terra` |
+| Memory mode | Conversations + Responses | Same models; context is kept in a Conversation |
+| Live voice (Space / mic) | Realtime | `gpt-realtime-2.1` (answers from audio) with `gpt-4o-mini-transcribe` for the on-screen transcript |
+| Record & transcribe (K / P) | Audio transcriptions | `gpt-transcribe` |
+
+The Assistants API (assistants and threads) was shut down by OpenAI on August 26, 2026; this app no longer uses it.
+
+### Phone captions
+
+Open **Settings → Client config** to create a new room and QR code. Scan it with the hosted [mygptClient](https://mygpt-captions.web.app) app, tap **Listen**, and spoken words appear as subtitles in this window.
+
+### Auto-start voice
+
+Enable **Settings → Auto-start on voice** to skip pressing Space. The app listens locally on the selected audio input and opens a Realtime session as soon as it hears speech. The last 3 seconds of audio are replayed, so the first words aren't lost. The session returns to standby after 60 seconds of silence. No audio is sent to OpenAI while in standby.
 
 ## How to Start the App
 

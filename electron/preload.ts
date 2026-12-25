@@ -33,6 +33,13 @@ const api = {
   },
   setCaptureMode: (isCaptureMode: boolean) => {
     ipcRenderer.send('set-capture-mode', isCaptureMode);
+  },
+  onGlobalShortcut: (callback: (action: string) => void) => {
+    const listener = (_: any, action: string) => callback(action);
+    ipcRenderer.on('global-shortcut', listener);
+    return () => {
+      ipcRenderer.removeListener('global-shortcut', listener);
+    };
   }
 };
 

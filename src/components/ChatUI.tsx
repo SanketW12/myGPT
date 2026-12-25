@@ -1,7 +1,14 @@
 /* eslint-disable jsx-a11y/media-has-caption */
 /* eslint-disable react/react-in-jsx-scope */
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { AreaScreenshot } from './AreaScreenshot';
+import {
+  AudioSourceMode,
+  loadAudioSourceMode,
+  loadAutoStartVoice,
+  saveAudioSourceMode,
+  saveAutoStartVoice
+} from '../audio/audioInput';
 
 import { useChat } from '../hooks/useChat';
 import { useAudioRecording } from '../hooks/useAudioRecording';
@@ -13,26 +20,34 @@ import { MessageList } from './chat/MessageList';
 import { InputArea } from './chat/InputArea';
 import { ChatHeader } from './chat/ChatHeader';
 import { ScreenshotModal } from './chat/ScreenshotModal';
+import { ClientConfigPanel } from './chat/ClientConfigPanel';
+import { SubtitleOverlay } from './chat/SubtitleOverlay';
+import { useCaptionRoom } from '../hooks/useCaptionRoom';
 
 export default function ChatUI() {
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [audioSource, setAudioSource] = useState<AudioSourceMode>(loadAudioSourceMode);
+  const [autoStartVoice, setAutoStartVoice] = useState(loadAutoStartVoice);
+  // Screenshots wait here until the user sends them, optionally with typed context
+  const [attachments, setAttachments] = useState<string[]>([]);
+  const [clientConfigOpen, setClientConfigOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const captionRoom = useCaptionRoom();
 
   const {
     messages,
     input,
     setInput,
     loading,
-    useAssistantAPI,
-    setUseAssistantAPI,
+    useMemory,
+    setUseMemory,
     handleSend,
-    handleSendImage,
     stopGeneration,
     clearChat,
     systemPrompt,
-    addRealtimeUserMessage,
+    beginRealtimeUserTurn,
     appendRealtimeUserDelta,
+    setRealtimeUserTranscript,
     markRealtimeThinking,
-    beginRealtimeAssistantTurn,
     appendRealtimeAssistantDelta,
     finishRealtimeAssistantTurn
   } = useChat();
@@ -43,6 +58,7 @@ export default function ChatUI() {
     startRecording: startSystemRecording,
     stopRecording: stopSystemRecording
   } = useAudioRecording({
+    audioSource,
     onTranscriptionComplete: (text) => {
       handleSend(text);
     }
@@ -57,10 +73,12 @@ export default function ChatUI() {
     toggleListening
   } = useRealtimeConversation({
     instructions: systemPrompt,
-    onUserTranscript: addRealtimeUserMessage,
+    audioSource,
+    autoStart: autoStartVoice,
+    onUserTurnStart: beginRealtimeUserTurn,
     onUserTranscriptDelta: appendRealtimeUserDelta,
+    onUserTranscript: setRealtimeUserTranscript,
     onSpeechStopped: markRealtimeThinking,
-    onAssistantTurnStart: beginRealtimeAssistantTurn,
     onAssistantDelta: appendRealtimeAssistantDelta,
     onAssistantTurnEnd: finishRealtimeAssistantTurn
   });
@@ -75,13 +93,18 @@ export default function ChatUI() {
     closeScreenshotModal,
     handleAreaCapture
   } = useScreenshot({
-    onOCRComplete: (text) => {
-      handleSend(text);
-    },
     onImageCaptured: (dataUrl) => {
-      handleSendImage(dataUrl);
+      setAttachments((prev) => [...prev, dataUrl]);
+      inputRef.current?.focus();
     }
   });
+
+  const sendWithAttachments = () => {
+    if (!input.trim() && attachments.length === 0) return;
+    const images = attachments;
+    setAttachments([]);
+    void handleSend(undefined, images);
+  };
 
   useKeyboardShortcuts({
     isRecording: isRecordingSystem,
@@ -97,12 +120,31 @@ export default function ChatUI() {
     onToggleListening: toggleListening
   });
 
+  const changeAudioSource = (mode: AudioSourceMode) => {
+    setAudioSource(mode);
+    saveAudioSourceMode(mode);
+  };
+
+  const changeAutoStartVoice = (enabled: boolean) => {
+    setAutoStartVoice(enabled);
+    saveAutoStartVoice(enabled);
+  };
+
+  // A live Realtime session keeps its streams, so reconnect it on the new source
+  const isRealtimeRef = useRef(isRealtime);
+  isRealtimeRef.current = isRealtime;
+  const previousAudioSourceRef = useRef(audioSource);
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading]);
+    if (previousAudioSourceRef.current === audioSource) return;
+    previousAudioSourceRef.current = audioSource;
+    if (isRealtimeRef.current) {
+      stopRealtime();
+      void startRealtime();
+    }
+  }, [audioSource, startRealtime, stopRealtime]);
 
   return (
-    <div className="flex flex-col h-screen w-full bg-gray-900/50 text-white font-sans antialiased overflow-hidden">
+    <div className="relative flex flex-col h-screen w-full bg-gray-900/50 text-white font-sans antialiased overflow-hidden">
       {isAreaCaptureMode && (
         <AreaScreenshot
           onCapture={(blob) => {
@@ -127,21 +169,31 @@ export default function ChatUI() {
 
       <ChatHeader
         messageCount={messages.length}
-        useAssistantAPI={useAssistantAPI}
-        setUseAssistantAPI={setUseAssistantAPI}
+        useMemory={useMemory}
+        setUseMemory={setUseMemory}
         clearChat={clearChat}
+        audioSource={audioSource}
+        setAudioSource={changeAudioSource}
+        autoStartVoice={autoStartVoice}
+        setAutoStartVoice={changeAutoStartVoice}
+        onOpenClientConfig={() => {
+          setClientConfigOpen(true);
+          void captionRoom.openNewRoom();
+        }}
       />
 
       <MessageList
         messages={messages}
         loading={loading}
-        messagesEndRef={messagesEndRef}
       />
 
       <InputArea
         input={input}
         setInput={setInput}
-        handleSend={() => handleSend()}
+        handleSend={sendWithAttachments}
+        inputRef={inputRef}
+        attachments={attachments}
+        removeAttachment={(index) => setAttachments((prev) => prev.filter((_, i) => i !== index))}
         loading={loading}
         stopGeneration={stopGeneration}
         isRecording={isRecordingSystem}
@@ -155,6 +207,21 @@ export default function ChatUI() {
         isProcessingScreenshot={isProcessingScreenshot}
         isAreaCaptureMode={isAreaCaptureMode}
         onEnterAreaCaptureMode={() => setIsAreaCaptureMode(true)}
+      />
+
+      <SubtitleOverlay text={captionRoom.captionText} phoneConnected={captionRoom.phoneConnected} />
+
+      <ClientConfigPanel
+        open={clientConfigOpen}
+        creating={captionRoom.creating}
+        error={captionRoom.error}
+        roomId={captionRoom.roomId}
+        joinUrl={captionRoom.joinUrl}
+        phoneConnected={captionRoom.phoneConnected}
+        onClose={() => setClientConfigOpen(false)}
+        onCreateRoom={() => {
+          void captionRoom.openNewRoom();
+        }}
       />
     </div>
   );

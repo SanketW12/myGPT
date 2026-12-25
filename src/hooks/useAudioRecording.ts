@@ -1,11 +1,13 @@
 import { useState, useRef, useCallback } from 'react';
+import { AudioSourceMode, mixToSingleStream, openAudioInput } from '../audio/audioInput';
 // Removed axios import as we are moving to fetch
 
 interface UseAudioRecordingProps {
+  audioSource: AudioSourceMode;
   onTranscriptionComplete: (text: string) => void;
 }
 
-export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecordingProps) => {
+export const useAudioRecording = ({ audioSource, onTranscriptionComplete }: UseAudioRecordingProps) => {
   const [isRecordingSystem, setIsRecordingSystem] = useState(false);
   const [isInitializing, setIsInitializing] = useState(false);
   
@@ -22,7 +24,7 @@ export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecording
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('model', 'whisper-1');
+      formData.append('model', 'gpt-transcribe');
 
       // 3. Use native fetch instead of Axios
       const response = await fetch(
@@ -56,8 +58,9 @@ export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecording
     setIsInitializing(true);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      console.log('✅ [useAudioRecording] Microphone stream obtained');
+      const audioInput = mixToSingleStream(await openAudioInput(audioSource));
+      const [stream] = audioInput.streams;
+      console.log(`✅ [useAudioRecording] Audio stream obtained (${audioSource})`);
 
       // 2. Switch to OGG Opus (preferred)
       let mimeType = 'audio/ogg; codecs=opus';
@@ -88,7 +91,7 @@ export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecording
         console.log('🛑 [useAudioRecording] Recording stopped, processing...');
         const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType });
         
-        stream.getTracks().forEach(track => track.stop());
+        audioInput.stop();
 
         if (audioBlob.size > 0) {
           // fire-and-forget
@@ -104,9 +107,9 @@ export const useAudioRecording = ({ onTranscriptionComplete }: UseAudioRecording
       console.error('❌ [useAudioRecording] Error starting recording:', error);
       setIsInitializing(false);
       setIsRecordingSystem(false);
-      alert('Could not access microphone. Please check permissions.');
+      alert(error instanceof Error && error.message ? error.message : 'Could not access audio input. Please check permissions.');
     }
-  }, [isInitializing, onTranscriptionComplete]); 
+  }, [audioSource, isInitializing, onTranscriptionComplete]); 
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {

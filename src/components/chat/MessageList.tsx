@@ -1,38 +1,84 @@
-import React, { memo } from 'react';
+import React, { memo, useLayoutEffect, useRef } from 'react';
 import MarkdownPreview from '@uiw/react-markdown-preview';
-import TypingEffect from '../TypingEffect';
 import TypeLoading from '../TypeLoading';
 
-interface Message {
-    role: string;
-    content: string;
-    image?: string;
-}
+import type { Message } from '../../hooks/useChat';
 
 interface MessageListProps {
     messages: Message[];
     loading: boolean;
-    messagesEndRef: React.RefObject<HTMLDivElement>;
 }
 
-export const MessageList: React.FC<MessageListProps> = memo(({ messages, loading, messagesEndRef }) => {
+// Within this distance of the bottom counts as "following the chat"
+const FOLLOW_THRESHOLD_PX = 80;
+// Space kept above an answer when following stops at its first line
+const ANSWER_TOP_GAP_PX = 12;
+
+export const MessageList: React.FC<MessageListProps> = memo(({ messages, loading }) => {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const followRef = useRef(true);
+    const programmaticTopRef = useRef<number | null>(null);
+    const messageCountRef = useRef(messages.length);
+
+    const handleScroll = () => {
+        const el = containerRef.current;
+        if (!el) return;
+        // Ignore the scroll event caused by our own scrollTop write
+        if (programmaticTopRef.current !== null && Math.abs(el.scrollTop - programmaticTopRef.current) < 2) {
+            programmaticTopRef.current = null;
+            return;
+        }
+        programmaticTopRef.current = null;
+        followRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < FOLLOW_THRESHOLD_PX;
+    };
+
+    useLayoutEffect(() => {
+        const el = containerRef.current;
+        if (!el) return;
+
+        // A new question or answer re-enables following, even if the user had scrolled up
+        if (messages.length > messageCountRef.current) followRef.current = true;
+        messageCountRef.current = messages.length;
+        if (!followRef.current) return;
+
+        let target = el.scrollHeight - el.clientHeight;
+        // Never scroll the start of the streaming answer out of view
+        const last = messages[messages.length - 1];
+        const nodes = el.querySelectorAll<HTMLElement>(':scope > [data-role]');
+        const lastNode = nodes[nodes.length - 1];
+        if (last && last.role !== 'user' && lastNode?.dataset.role === 'assistant') {
+            const answerTop = lastNode.offsetTop - ANSWER_TOP_GAP_PX;
+            // Once the user has scrolled past the first line themselves, follow to the bottom
+            if (answerTop >= el.scrollTop) target = Math.min(target, answerTop);
+        }
+        if (target <= el.scrollTop) return;
+
+        programmaticTopRef.current = target;
+        el.scrollTop = target;
+    }, [messages, loading]);
+
     return (
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6 custom-scrollbar scroll-smooth">
+        <div
+            ref={containerRef}
+            onScroll={handleScroll}
+            className="relative flex-1 overflow-y-auto px-4 py-4 space-y-6 custom-scrollbar"
+        >
             {messages.map((msg, idx) => (
                 <div
-                    key={idx}
+                    key={msg.id ?? idx}
+                    data-role={msg.role === 'user' ? 'user' : 'assistant'}
                     className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
                 >
-                    {msg.image && (
-                        <div className="mb-2 max-w-[85%]">
+                    {[...(msg.image ? [msg.image] : []), ...(msg.images ?? [])].map((src, imageIdx) => (
+                        <div key={imageIdx} className="mb-2 max-w-[85%]">
                             <img
-                                src={msg.image}
+                                src={src}
                                 alt="User upload"
                                 className="rounded-lg max-h-60 border border-gray-700 shadow-lg"
                             />
                         </div>
-                    )}
-                    <div
+                    ))}
+                    {(msg.role !== 'user' || msg.content) && <div
                         className={`max-w-[85%] rounded-2xl px-5 py-3.5 shadow-md backdrop-blur-sm ${msg.role === 'user'
                             ? 'bg-blue-600/70 text-white rounded-br-none'
                             : 'bg-gray-800/70 text-gray-100 border border-gray-700/50 rounded-bl-none'
@@ -65,7 +111,7 @@ export const MessageList: React.FC<MessageListProps> = memo(({ messages, loading
                                 />
                             </div>
                         )}
-                    </div>
+                    </div>}
                 </div>
             ))}
 
@@ -76,7 +122,7 @@ export const MessageList: React.FC<MessageListProps> = memo(({ messages, loading
                     </div>
                 </div>
             )}
-            <div ref={messagesEndRef} className="h-4" />
+            <div className="h-4" />
         </div>
     );
 });

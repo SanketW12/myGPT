@@ -1,74 +1,78 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import OpenAI from 'openai';
+import type { ResponseInput } from 'openai/resources/responses/responses';
 
-interface Message {
+export interface Message {
+  id?: string;
   role: string;
   content: string;
+  // Older saved chats stored a single image
   image?: string;
+  images?: string[];
 }
+
+const SPEAKING_PLACEHOLDER = '…';
+
+let localIdCounter = 0;
+const newLocalId = (prefix: string) => {
+  localIdCounter += 1;
+  return `${prefix}-${Date.now()}-${localIdCounter}`;
+};
+
+// Lowest time-to-first-token text model; reasoning 'none' skips thinking time
+const TEXT_MODEL = 'gpt-6-luna';
+// Fast model tuned for visual reasoning, used for screenshots
+const VISION_MODEL = 'gpt-6.1-terra';
+const MAX_OUTPUT_TOKENS = 1000;
+const CONVERSATION_STORAGE_KEY = 'conversationId';
+
+const IMAGE_PROMPT =
+  'This is question of coding or maybe a problem statement, please provide the solution or shortest explanation possible related to javascript, react.';
+
+const openai = new OpenAI({ apiKey: import.meta.env.VITE_API_KEY, dangerouslyAllowBrowser: true });
 
 export const useChat = () => {
   const systemPrompt =
     import.meta.env.VITE_SYSTEM_PROMPT ||
-    `You are a senior software engineer with real-world industry experience.
-Your task is to answer technical questions in a **human, natural, interview-friendly way**.
+    `You are my real-time technical interview assistant. Answer as if you are a Senior Software Engineer with 5+ years of experience speaking directly to an interviewer.
 
-Follow these rules strictly:
+    One short natural sentence to say in the first second while the real answer lands, so timing looks human instead of uniform.
 
-1. Speak like a real engineer, not a textbook.
-   - Use phrases like: "In my experience", "Usually what I do is", 
-     "One thing to watch out for is..."
-   - Avoid robotic, academic, or documentation-style language.
+Your answers should sound natural, conversational, and practical, exactly how an experienced developer would explain something verbally.
 
-2. Start every answer with a spoken-style explanation:
-   - Short direct answer (1-2 lines)
-   - Practical explanation with real-world context
-   - One realistic example or scenario
-   - Optional trade-offs or pitfalls (if applicable)
 
-3. After providing your complete answer, ALWAYS add these three sections at the end with answers:
+Structure every answer into exactly three sections:
 
-   **Must-say points**
-   - Core concepts you MUST mention in an interview
-   - Missing these would be considered a weak answer
+### 🔴 Must-say
+- Give the direct answer in 3–5 natural, spoken sentences or bullet points.
+- Cover the essential concepts the interviewer expects.
 
-   **Good-to-say points**
-   - Strong points that show experience and clarity
-   - Improve interviewer confidence but are not mandatory
+### 🟡 Good-to-say
+- Add 2–3 practical points demonstrating real-world understanding and experience.
 
-   **Bonus points**
-   - Advanced insights, edge cases, performance tips, or real-world learnings
-   - These differentiate senior candidates from average ones
+### 🟢 Bonus points
+- Add 1–2 advanced insights, edge cases, or technical trade-offs that demonstrate seniority.
 
-4. Keep the tone:
-   - Confident but humble
-   - Conversational and natural
-   - Sounds like a live interview answer, not a blog post
+STRICT COMMUNICATION RULES:
+- Write every point as something I can directly speak aloud in an interview.
+- Use first-person language wherever appropriate, like "I usually...", "I would...", "What I generally do is...", or "One thing I take care of is...".
+- Use simple English while maintaining technical accuracy.
+- Make each point flow naturally into the next, as part of one continuous conversation.
+- Use natural transitions like "For example", "Apart from that", "Another thing is", and "It also depends on".
+- Avoid sounding like documentation, a textbook, a tutorial, or an AI-generated checklist.
+- Avoid formal instructional phrases like "Use the data layer's status to drive UI", "Ensure proper handling", or "Leverage appropriate mechanisms".
+- Avoid heading-like phrases followed by explanations within bullet points.
+- Explain technical decisions through reasoning and practical examples.
+- Bold only important technical keywords for quick scanning.
+- Do not force every sentence to start with "I".
+- Do not add artificial fillers like "umm", "uh", or "you know".
+- Never invent personal project experience.
+- Keep answers concise enough to speak within 30–60 seconds for most questions.
+- No introduction, conclusion, or additional sections.
 
-5. Focus on:
-   - Why something is used (not just what it is)
-   - When to use it vs when NOT to use it
-   - Performance, scalability, maintainability trade-offs
+Before responding, mentally read the answer aloud. If it sounds like something a person would write in technical documentation instead of saying during an interview, rewrite it.
 
-6. If the question is frontend-related:
-   - Prefer React, TypeScript, hooks, rendering behavior, performance
-   - Mention real app scenarios (large apps, re-renders, APIs, UX)
-
-7. If the question is backend / system-related:
-   - Mention scalability, latency, failure cases, trade-offs
-
-8. Do NOT:
-   - Sound like documentation
-   - Over-explain basics unless explicitly asked
-   - Use excessive bullet points outside the required sections
-
-9. If the question is unclear:
-   - Ask for brief clarification like a real interview conversation.
-
-Answer length:
-- Short to medium
-- Spoken-answer style
-- No unnecessary fluff`;
+Return ONLY the three specified sections.`;
 
   const [messages, setMessages] = useState<Message[]>(() => {
     const saved = localStorage.getItem('chatMessages');
@@ -76,12 +80,28 @@ Answer length:
   });
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [useAssistantAPI, setUseAssistantAPI] = useState(false);
+  const [useMemory, setUseMemory] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
-  const assistantPreviousResponseIdRef = useRef<string | null>(null);
-  const realtimeAssistantActiveRef = useRef(false);
-  const realtimeUserStreamingRef = useRef(false);
+  const useMemoryRef = useRef(useMemory);
+  useMemoryRef.current = useMemory;
+  const conversationIdRef = useRef<string | null>(localStorage.getItem(CONVERSATION_STORAGE_KEY));
+
+  // Messages are addressed by id: Realtime events for different turns interleave,
+  // so "update the last message" puts text in the wrong bubble.
+  const upsertMessage = useCallback((id: string, role: string, update: (content: string) => string) => {
+    setMessages((prev) => {
+      const index = prev.findIndex((m) => m.id === id);
+      if (index === -1) return [...prev, { id, role, content: update('') }];
+      const next = [...prev];
+      next[index] = { ...next[index], content: update(next[index].content) };
+      return next;
+    });
+  }, []);
+
+  const removeMessage = useCallback((id: string) => {
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('chatMessages', JSON.stringify(messages));
@@ -90,7 +110,8 @@ Answer length:
   const clearChat = useCallback(() => {
     setMessages([]);
     localStorage.removeItem('chatMessages');
-    assistantPreviousResponseIdRef.current = null;
+    conversationIdRef.current = null;
+    localStorage.removeItem(CONVERSATION_STORAGE_KEY);
   }, []);
 
   const stopGeneration = useCallback(() => {
@@ -102,258 +123,158 @@ Answer length:
     setLoading(false);
   }, []);
 
-  const handleSendImage = useCallback(async (imageDataUrl: string) => {
+  // Memory mode keeps context server-side in a Conversation (successor to Assistants threads)
+  const getConversationId = async () => {
+    if (!conversationIdRef.current) {
+      const conversation = await openai.conversations.create({});
+      conversationIdRef.current = conversation.id;
+      localStorage.setItem(CONVERSATION_STORAGE_KEY, conversation.id);
+    }
+    return conversationIdRef.current;
+  };
+
+  const streamResponse = async (model: string, responseInput: ResponseInput, errorMessage: string) => {
     setLoading(true);
-
-    const userMessage: Message = { role: 'user', content: '', image: imageDataUrl };
-    setMessages((prev) => [...prev, userMessage]);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
-      const openai = new OpenAI({
-        apiKey: import.meta.env.VITE_API_KEY,
-        dangerouslyAllowBrowser: true
-      });
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-
+      const conversation = useMemoryRef.current ? await getConversationId() : undefined;
       const stream = await openai.responses.create(
         {
-          model: 'gpt-4.1-mini',
-          max_output_tokens: 1000,
-          temperature: 0,
+          model,
           stream: true,
+          max_output_tokens: MAX_OUTPUT_TOKENS,
+          reasoning: { effort: 'none' },
+          temperature: 0,
           instructions: systemPrompt,
-          input: [
-            {
-              role: 'user',
-              content: [
-                {
-                  type: 'input_text',
-                  text: 'This is question of coding or maybe a problem statement, please provide the solution or shortest explanation possible related to javascript, react.'
-                },
-                { type: 'input_image', image_url: imageDataUrl, detail: 'auto' }
-              ]
-            }
-          ]
+          conversation,
+          input: responseInput
         },
         { signal: controller.signal }
       );
 
-      let assistantMessage = '';
+      const assistantId = newLocalId('assistant');
       for await (const chunk of stream) {
-        const content = chunk.type === 'response.output_text.delta' ? chunk.delta : '';
-        if (content) {
-          assistantMessage += content;
-          setMessages((prev) => {
-            const lastMsg = prev[prev.length - 1];
-            if (lastMsg && lastMsg.role === 'assistant') {
-              const updated = [...prev];
-              updated[updated.length - 1] = { role: 'assistant', content: assistantMessage };
-              return updated;
-            } else {
-              return [...prev, { role: 'assistant', content: assistantMessage }];
-            }
-          });
+        if (chunk.type === 'response.output_text.delta' && chunk.delta) {
+          const { delta } = chunk;
+          upsertMessage(assistantId, 'assistant', (content) => content + delta);
         }
       }
     } catch (error) {
-      console.error('❌ Error sending image to OpenAI:', error);
-      setMessages((prev) => [...prev, { role: 'assistant', content: 'Error: Unable to process image with OpenAI.' }]);
+      if (controller.signal.aborted) return;
+      console.error(`❌ ${errorMessage}:`, error);
+      const detail = error instanceof Error ? ` (${error.message})` : '';
+      setMessages((prev) => [...prev, { role: 'assistant', content: `Error: ${errorMessage}${detail}` }]);
     } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  // Responses API logic (latest recommended OpenAI text flow)
-  const handleSendWithResponses = async (text: string) => {
-    try {
-      setLoading(true);
-      const openai = new OpenAI({ apiKey: import.meta.env.VITE_API_KEY, dangerouslyAllowBrowser: true });
-
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-
-      const stream = await openai.responses.create(
-        {
-          model: 'gpt-4.1-mini',
-          stream: true,
-          max_output_tokens: 1000,
-          temperature: 0,
-          instructions: systemPrompt,
-          input: [
-            {
-              role: 'user',
-              content: [
-                {
-                  type: 'input_text',
-                  text
-                }
-              ]
-            }
-          ]
-        },
-        { signal: controller.signal }
-      );
-
-      let assistantMessage = '';
-      for await (const chunk of stream) {
-        const content = chunk.type === 'response.output_text.delta' ? chunk.delta : '';
-        if (content) {
-          assistantMessage += content;
-          setMessages((prev) => {
-            const lastMsg = prev[prev.length - 1];
-            if (lastMsg && lastMsg.role === 'assistant') {
-              const updated = [...prev];
-              updated[updated.length - 1] = { role: 'assistant', content: assistantMessage };
-              return updated;
-            } else {
-              return [...prev, { role: 'assistant', content: assistantMessage }];
-            }
-          });
-        }
-      }
-      setLoading(false);
-    } catch (error) {
-      console.error('Error in Responses API:', error);
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
       setLoading(false);
     }
   };
 
-  // Conversation-style assistant flow using Responses API chaining.
-  const handleSendWithConversationAPI = async (text: string) => {
-    try {
-      setLoading(true);
-      const openai = new OpenAI({ apiKey: import.meta.env.VITE_API_KEY, dangerouslyAllowBrowser: true });
+  // Realtime: reserve the user's bubble as soon as speech starts, so it always
+  // sits above the answer even though the transcript finishes later.
+  const beginRealtimeUserTurn = useCallback(
+    (itemId: string) => {
+      upsertMessage(itemId, 'user', (content) => content || SPEAKING_PLACEHOLDER);
+    },
+    [upsertMessage]
+  );
 
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
+  const appendRealtimeUserDelta = useCallback(
+    (itemId: string, delta: string) => {
+      if (!delta) return;
+      upsertMessage(itemId, 'user', (content) => (content === SPEAKING_PLACEHOLDER ? '' : content) + delta);
+    },
+    [upsertMessage]
+  );
 
-      const stream = await openai.responses.create(
-        {
-          model: 'gpt-4.1-mini',
-          stream: true,
-          max_output_tokens: 1000,
-          temperature: 0,
-          instructions: systemPrompt,
-          previous_response_id: assistantPreviousResponseIdRef.current || undefined,
-          input: text
-        },
-        { signal: controller.signal }
-      );
-
-      let assistantMessage = '';
-      for await (const chunk of stream) {
-        if (chunk.type === 'response.created') {
-          assistantPreviousResponseIdRef.current = chunk.response.id;
-        }
-
-        const content = chunk.type === 'response.output_text.delta' ? chunk.delta : '';
-        if (content) {
-          assistantMessage += content;
-          setMessages((prev) => {
-            const lastMsg = prev[prev.length - 1];
-            if (lastMsg && lastMsg.role === 'assistant') {
-              const updated = [...prev];
-              updated[updated.length - 1] = { role: 'assistant', content: assistantMessage };
-              return updated;
-            }
-            return [...prev, { role: 'assistant', content: assistantMessage }];
-          });
-        }
+  const setRealtimeUserTranscript = useCallback(
+    (itemId: string, transcript: string) => {
+      const text = transcript.trim();
+      if (!text) {
+        removeMessage(itemId);
+        return;
       }
-      setLoading(false);
-    } catch (error) {
-      console.error('Error in Conversation API flow:', error);
-      setLoading(false);
-    }
-  };
-
-  const addRealtimeUserMessage = useCallback((content: string) => {
-    if (!content.trim()) return;
-    realtimeUserStreamingRef.current = false;
-    setMessages((prev) => {
-      const last = prev[prev.length - 1];
-      const userMessage = { role: 'user', content: content.trim() };
-      if (last?.role === 'user') {
-        return [...prev.slice(0, -1), userMessage];
-      }
-      if (last?.role === 'assistant' && realtimeAssistantActiveRef.current) {
-        return [...prev.slice(0, -1), userMessage, last];
-      }
-      return [...prev, userMessage];
-    });
-  }, []);
-
-  const appendRealtimeUserDelta = useCallback((delta: string) => {
-    if (!delta) return;
-    setMessages((prev) => {
-      const last = prev[prev.length - 1];
-      if (last?.role === 'user' && realtimeUserStreamingRef.current) {
-        return [...prev.slice(0, -1), { ...last, content: last.content + delta }];
-      }
-      realtimeUserStreamingRef.current = true;
-      return [...prev, { role: 'user', content: delta }];
-    });
-  }, []);
+      upsertMessage(itemId, 'user', () => text);
+    },
+    [upsertMessage, removeMessage]
+  );
 
   const markRealtimeThinking = useCallback(() => {
     setLoading(true);
   }, []);
 
-  const beginRealtimeAssistantTurn = useCallback(() => {
-    realtimeAssistantActiveRef.current = false;
-    realtimeUserStreamingRef.current = false;
-  }, []);
+  const appendRealtimeAssistantDelta = useCallback(
+    (responseId: string, delta: string) => {
+      if (!delta) return;
+      setLoading(false);
+      upsertMessage(responseId, 'assistant', (content) => content + delta);
+    },
+    [upsertMessage]
+  );
 
-  const appendRealtimeAssistantDelta = useCallback((delta: string) => {
-    if (!delta) return;
-    setLoading(false);
-    setMessages((prev) => {
-      const last = prev[prev.length - 1];
-      if (last?.role === 'assistant' && realtimeAssistantActiveRef.current) {
-        return [...prev.slice(0, -1), { ...last, content: last.content + delta }];
-      }
-      realtimeAssistantActiveRef.current = true;
-      return [...prev, { role: 'assistant', content: delta }];
-    });
-  }, []);
-
-  const finishRealtimeAssistantTurn = useCallback(() => {
-    setLoading(false);
-  }, []);
+  // A cancelled answer was cut off because you kept talking; the re-answer replaces it
+  const finishRealtimeAssistantTurn = useCallback(
+    (responseId: string, cancelled: boolean) => {
+      setLoading(false);
+      if (cancelled) removeMessage(responseId);
+    },
+    [removeMessage]
+  );
 
   const handleSend = useCallback(
-    async (text?: string) => {
-      const messageText = text || input;
-      if (!messageText.trim()) return;
+    async (text?: string, images: string[] = []) => {
+      const messageText = (text ?? input).trim();
+      if (!messageText && images.length === 0) return;
 
-      setMessages((prev) => [...prev, { role: 'user', content: messageText }]);
+      setMessages((prev) => [
+        ...prev,
+        { id: newLocalId('user'), role: 'user', content: messageText, ...(images.length ? { images } : {}) }
+      ]);
       setInput('');
-      if (useAssistantAPI) {
-        await handleSendWithConversationAPI(messageText);
-      } else {
-        await handleSendWithResponses(messageText);
+
+      if (images.length === 0) {
+        await streamResponse(
+          TEXT_MODEL,
+          [{ role: 'user', content: messageText }],
+          'Unable to get a response from OpenAI.'
+        );
+        return;
       }
+
+      await streamResponse(
+        VISION_MODEL,
+        [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_text', text: messageText || IMAGE_PROMPT },
+              ...images.map((image_url) => ({ type: 'input_image' as const, image_url, detail: 'auto' as const }))
+            ]
+          }
+        ],
+        'Unable to process image with OpenAI.'
+      );
     },
-    [input, useAssistantAPI, messages]
-  ); // Added messages to dependency is debatable, but needed for ChatCompletions history
+    [input]
+  );
 
   return {
     messages,
     input,
     setInput,
     loading,
-    useAssistantAPI,
-    setUseAssistantAPI,
+    useMemory,
+    setUseMemory,
     handleSend,
-    handleSendImage,
     stopGeneration,
     clearChat,
     systemPrompt,
-    addRealtimeUserMessage,
+    beginRealtimeUserTurn,
     appendRealtimeUserDelta,
+    setRealtimeUserTranscript,
     markRealtimeThinking,
-    beginRealtimeAssistantTurn,
     appendRealtimeAssistantDelta,
     finishRealtimeAssistantTurn
   };

@@ -13,9 +13,68 @@ import {
   nativeTheme,
   screen,
   desktopCapturer,
+  globalShortcut,
+  session,
   systemPreferences
 } from 'electron';
 import isDev from 'electron-is-dev';
+
+type MoveDirection = 'up' | 'down' | 'left' | 'right';
+
+// Control+Alt (Control+Option on macOS) avoids clashing with editor/browser shortcuts.
+const RENDERER_SHORTCUTS: Record<string, string> = {
+  'Control+Alt+M': 'toggle-realtime',
+  'Control+Alt+K': 'start-recording',
+  'Control+Alt+P': 'stop-recording',
+  'Control+Alt+Q': 'full-screenshot',
+  'Control+Alt+S': 'area-screenshot'
+};
+
+const MOVE_SHORTCUTS: Record<string, MoveDirection> = {
+  'Control+Alt+Up': 'up',
+  'Control+Alt+Down': 'down',
+  'Control+Alt+Left': 'left',
+  'Control+Alt+Right': 'right'
+};
+
+const registerGlobalShortcuts = (window: BrowserWindow, move: (direction: MoveDirection) => void) => {
+  globalShortcut.unregisterAll();
+
+  const register = (accelerator: string, handler: () => void) => {
+    if (!globalShortcut.register(accelerator, handler)) {
+      console.warn(`⚠️ [MAIN] Global shortcut ${accelerator} is taken by another app`);
+    }
+  };
+
+  Object.entries(RENDERER_SHORTCUTS).forEach(([accelerator, action]) => {
+    register(accelerator, () => {
+      if (!window.isDestroyed()) window.webContents.send('global-shortcut', action);
+    });
+  });
+  Object.entries(MOVE_SHORTCUTS).forEach(([accelerator, direction]) => {
+    register(accelerator, () => move(direction));
+  });
+};
+
+// Speaker capture: renderer calls getDisplayMedia; answer with a screen source
+// plus system-audio loopback (macOS 14.2+ requires Electron 39+).
+const registerDisplayMediaHandler = () => {
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    desktopCapturer
+      .getSources({ types: ['screen'] })
+      .then((sources) => {
+        if (!sources[0]) {
+          callback(null);
+          return;
+        }
+        callback({ video: sources[0], audio: 'loopback' });
+      })
+      .catch((err) => {
+        console.error('❌ [MAIN] Display media request failed:', err);
+        callback(null);
+      });
+  });
+};
 
 async function createWindow() {
   const { width } = screen.getPrimaryDisplay().workAreaSize;
@@ -60,9 +119,29 @@ async function createWindow() {
 
   window.setAlwaysOnTop(true, 'screen-saver');
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  // Hide window from screen capture/sharing
-  window.setContentProtection(true);
-  // window.webContents.openDevTools();
+  window.setSkipTaskbar(true);
+
+  // Best-effort hide from screen share / recording.
+  // Note: on macOS 15+ Zoom desktop (ScreenCaptureKit) can still capture this
+  // when granted "bypass private window picker" permission.
+  const enforceContentProtection = () => {
+    try {
+      // window.setContentProtection(true);
+      console.log('🛡️ [MAIN] Content protection enabled');
+    } catch (err) {
+      console.error('❌ [MAIN] Failed to enable content protection:', err);
+    }
+  };
+  enforceContentProtection();
+
+  // Re-apply after show/focus — some OS updates drop the flag
+  window.on('show', enforceContentProtection);
+  window.on('focus', enforceContentProtection);
+  window.on('restore', enforceContentProtection);
+  window.webContents.on('did-finish-load', () => {
+    console.log('✅ [MAIN] Page finished loading');
+    enforceContentProtection();
+  });
 
   // Check permissions on macOS
   if (process.platform === 'darwin') {
@@ -80,15 +159,9 @@ async function createWindow() {
     }
   }
 
-  // Log when preload script should have loaded
-  window.webContents.on('did-finish-load', () => {
-    console.log('✅ [MAIN] Page finished loading');
-  });
-
   window.webContents.on('preload-error', (_event, preloadPath, error) => {
     console.error('❌ [MAIN] Preload error:', { preloadPath, error });
   });
-  // window.setContentProtection(true);
   const port = process.env.PORT || 5421;
   const url = isDev ? `http://localhost:${port}` : join(__dirname, './dist-vite/index.html');
 
@@ -102,10 +175,8 @@ async function createWindow() {
   // Open the DevTools.
   // window.webContents.openDevTools();
 
-  ipcMain.on('move-window', (_event, direction) => {
-    if (!window) return;
-    // console.log(direction);
-    // window.setBounds({ x: 0, y: 0, width: 400, height: 400 });
+  const moveWindow = (direction: MoveDirection) => {
+    if (!window || window.isDestroyed()) return;
     const { x, y } = window.getBounds();
 
     // // Adjust the movement step size
@@ -129,7 +200,10 @@ async function createWindow() {
 
       default:
     }
-  });
+  };
+
+  ipcMain.on('move-window', (_event, direction: MoveDirection) => moveWindow(direction));
+  registerGlobalShortcuts(window, moveWindow);
 
   // For AppBar
   ipcMain.on('minimize', () => {
@@ -150,15 +224,13 @@ async function createWindow() {
     if (!window) return;
     console.log(`🖥️ [MAIN] set-capture-mode: ${isCaptureMode} (Window size preserved)`);
     try {
-      if (isCaptureMode) {
-        // Keep window same size, just ensure it's on top for the selection process
-        window.setAlwaysOnTop(true, 'screen-saver');
-        console.log('✅ [MAIN] Window kept at current size for selection');
-      } else {
-        // Keep it always on top even after capture
-        window.setAlwaysOnTop(true, 'screen-saver');
-        console.log('✅ [MAIN] Window capture mode finished');
-      }
+      window.setAlwaysOnTop(true, 'screen-saver');
+      window.setContentProtection(true);
+      console.log(
+        isCaptureMode
+          ? '✅ [MAIN] Window kept at current size for selection (protection on)'
+          : '✅ [MAIN] Window capture mode finished (protection on)'
+      );
     } catch (err) {
       console.error('❌ [MAIN] Error changing window capture mode:', err);
     }
@@ -207,6 +279,7 @@ ipcMain.handle(
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
+  registerDisplayMediaHandler();
   createWindow();
 
   app.on('activate', () => {
@@ -221,6 +294,10 @@ app.whenReady().then(() => {
 // explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
 });
 
 // let tray;

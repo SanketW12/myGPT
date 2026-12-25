@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import type { GlobalShortcutAction } from '../types/electron';
 
 interface UseKeyboardShortcutsProps {
   isRecording: boolean;
@@ -14,23 +15,81 @@ interface UseKeyboardShortcutsProps {
   onToggleListening: () => void;
 }
 
-export const useKeyboardShortcuts = ({
-  isRecording,
-  isInitializing,
-  isProcessingScreenshot,
-  isAreaCaptureMode,
-  isRealtime,
-  onStartRecording,
-  onStopRecording,
-  onTakeScreenshot,
-  onEnterAreaCaptureMode,
-  onStartRealtime,
-  onToggleListening
-}: UseKeyboardShortcutsProps) => {
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const isTyping = ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName);
+const LOCAL_KEY_ACTIONS: Record<string, GlobalShortcutAction> = {
+  k: 'start-recording',
+  p: 'stop-recording',
+  ' ': 'toggle-realtime',
+  q: 'full-screenshot',
+  s: 'area-screenshot'
+};
 
+/**
+ * Plain keys (K, P, Space, Q, S, arrows) work while the window is focused.
+ * Control+Alt+<key> versions are registered globally in the main process.
+ */
+export const useKeyboardShortcuts = (props: UseKeyboardShortcutsProps) => {
+  // Global shortcuts subscribe once, so read the latest state through a ref
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  useEffect(() => {
+    const runAction = (action: GlobalShortcutAction, source: string) => {
+      const {
+        isRecording,
+        isInitializing,
+        isProcessingScreenshot,
+        isAreaCaptureMode,
+        isRealtime,
+        onStartRecording,
+        onStopRecording,
+        onTakeScreenshot,
+        onEnterAreaCaptureMode,
+        onStartRealtime,
+        onToggleListening
+      } = propsRef.current;
+
+      switch (action) {
+        case 'start-recording':
+          if (!isRecording && !isInitializing && !isRealtime) {
+            console.log(`⌨️ [RENDERER] ${source} - Starting old mic`);
+            onStartRecording();
+          }
+          break;
+        case 'stop-recording':
+          if (isRecording) {
+            console.log(`⌨️ [RENDERER] ${source} - Stopping old mic`);
+            onStopRecording();
+          }
+          break;
+        // Realtime: starts a session, or toggles listening ON/OFF while active.
+        // Full stop is mic-icon only.
+        case 'toggle-realtime':
+          if (isInitializing || isRecording) break;
+          if (isRealtime) {
+            console.log(`⌨️ [RENDERER] ${source} - Toggle listening`);
+            onToggleListening();
+          } else {
+            console.log(`⌨️ [RENDERER] ${source} - Starting Realtime`);
+            onStartRealtime();
+          }
+          break;
+        case 'full-screenshot':
+          if (!isProcessingScreenshot) {
+            console.log(`⌨️ [RENDERER] ${source} - Taking screenshot`);
+            onTakeScreenshot();
+          }
+          break;
+        case 'area-screenshot':
+          if (!isAreaCaptureMode && !isProcessingScreenshot) {
+            console.log(`⌨️ [RENDERER] ${source} - Entering area capture mode`);
+            onEnterAreaCaptureMode();
+          }
+          break;
+        default:
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
       // Window Movement (Arrow Keys)
       if (e.key.startsWith('Arrow')) {
         const direction = e.key.replace('Arrow', '').toLowerCase();
@@ -42,73 +101,21 @@ export const useKeyboardShortcuts = ({
       }
 
       // Block letter shortcuts if typing
+      const isTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName);
       if (isTyping) return;
 
-      const key = e.key.toLowerCase();
-
-      // Old mic: K start, P stop
-      if (key === 'k') {
-        if (!isRecording && !isInitializing && !isRealtime) {
-          console.log('⌨️ [RENDERER] "K" pressed - Starting old mic');
-          onStartRecording();
-        }
-        return;
-      }
-
-      if (key === 'p') {
-        if (isRecording) {
-          console.log('⌨️ [RENDERER] "P" pressed - Stopping old mic');
-          onStopRecording();
-        }
-        return;
-      }
-
-      // Realtime: Space starts session, or toggles listening ON/OFF while active.
-      // Full stop is mic-icon only.
-      if (e.code === 'Space' || key === ' ') {
-        e.preventDefault();
-        if (isInitializing || isRecording) return;
-        if (isRealtime) {
-          console.log('⌨️ [RENDERER] Space pressed - Toggle listening');
-          onToggleListening();
-        } else {
-          console.log('⌨️ [RENDERER] Space pressed - Starting Realtime');
-          onStartRealtime();
-        }
-        return;
-      }
-
-      if (key === 'q') {
-        if (!isProcessingScreenshot) {
-          console.log('⌨️ [RENDERER] "Q" pressed - Taking screenshot');
-          onTakeScreenshot();
-        }
-        return;
-      }
-
-      if (key === 's') {
-        if (!isAreaCaptureMode && !isProcessingScreenshot) {
-          console.log('⌨️ [RENDERER] "S" pressed - Entering area capture mode');
-          onEnterAreaCaptureMode();
-        }
-      }
+      const action = LOCAL_KEY_ACTIONS[e.key.toLowerCase()];
+      if (!action) return;
+      if (action === 'toggle-realtime') e.preventDefault();
+      runAction(action, `"${e.key === ' ' ? 'Space' : e.key.toUpperCase()}" pressed`);
     };
 
     window.addEventListener('keydown', handleKeyDown);
+    const unsubscribeGlobal = window.Main?.onGlobalShortcut?.((action) => runAction(action, `Global shortcut ${action}`));
+
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      unsubscribeGlobal?.();
     };
-  }, [
-    isRecording,
-    isInitializing,
-    isProcessingScreenshot,
-    isAreaCaptureMode,
-    isRealtime,
-    onStartRecording,
-    onStopRecording,
-    onTakeScreenshot,
-    onEnterAreaCaptureMode,
-    onStartRealtime,
-    onToggleListening
-  ]);
+  }, []);
 };
